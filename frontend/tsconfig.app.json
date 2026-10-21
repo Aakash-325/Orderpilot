@@ -1,31 +1,95 @@
+
 {
   "compilerOptions": {
+    // Specifies the location of the incremental compilation information file.
+    // This file helps TypeScript reuse previous build information to speed up compilation.
     "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.app.tsbuildinfo",
+
+    // Specifies the JavaScript version to compile to.
+    // ES2023 enables modern JavaScript features supported by this target.
     "target": "es2023",
+
+    // Specifies the built-in APIs and type definitions available to the project.
+    // ES2023 provides modern JavaScript APIs, while DOM provides browser APIs
+    // such as document, window, and HTMLElement.
     "lib": ["ES2023", "DOM"],
+
+    // Uses modern ECMAScript modules (import/export) without converting them
+    // to another module format.
     "module": "esnext",
+
+    // Includes Vite-specific type definitions, such as import.meta.env
+    // and other Vite client features.
     "types": ["vite/client"],
+
+    // Allows importing files with arbitrary extensions when TypeScript
+    // can find a corresponding declaration file.
     "allowArbitraryExtensions": true,
+
+    // Skips type checking of declaration files (.d.ts) from dependencies.
+    // This can improve compilation speed.
     "skipLibCheck": true,
 
+    // Sets the base directory for resolving non-relative module imports.
+    // Here, "." refers to the directory containing this tsconfig file.
     "baseUrl": ".",
+
+    // Defines custom import path aliases.
+    // Allows imports such as "@/components/Button" instead of
+    // relative paths such as "../../components/Button".
     "paths": {
       "@/*": ["./src/*"]
     },
 
     /* Bundler mode */
+
+    // Uses a module resolution strategy designed for modern bundlers
+    // such as Vite, webpack, and Rollup.
     "moduleResolution": "bundler",
+
+    // Allows TypeScript imports to include the ".ts" or ".tsx" extension.
+    // This is useful when a bundler handles TypeScript files directly.
     "allowImportingTsExtensions": true,
+
+    // Preserves import/export syntax in the output instead of rewriting it.
+    // Also enforces explicit type-only imports when importing types.
     "verbatimModuleSyntax": true,
+
+    // Determines how TypeScript identifies modules.
+    // "force" treats every non-declaration source file as a module,
+    // even if it has no import or export statements.
     "moduleDetection": "force",
+
+    // Prevents TypeScript from generating JavaScript output files.
+    // TypeScript is used for type checking while Vite handles the build.
     "noEmit": true,
+
+    // Uses the modern React JSX transform.
+    // Allows JSX without explicitly importing React in every file.
     "jsx": "react-jsx",
 
     /* Linting */
+
+    // Reports errors when local variables, functions, or imports
+    // are declared but never used.
     "noUnusedLocals": true,
+
+    // Reports errors when function or method parameters are declared
+    // but never used.
     "noUnusedParameters": true,
+
+    // Allows only TypeScript syntax that can be removed without
+    // generating additional JavaScript during compilation.
+    // For example, traditional TypeScript parameter properties are disallowed.
     "erasableSyntaxOnly": true,
+
+    // Reports errors when a switch statement falls through to the next case
+    // without an explicit break, return, throw, or similar control flow.
     "noFallthroughCasesInSwitch": true
   },
+
+  // Includes files inside the src directory in the TypeScript project.
+  // Files outside this directory are not included unless referenced
+  // or covered by other project configuration.
   "include": ["src"]
 }
