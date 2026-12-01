@@ -1,5 +1,7 @@
 import type { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
+import { sql } from "drizzle-orm";
+import type { PgTransaction } from "drizzle-orm/pg-core";
 import { config } from "../config/config.js";
 
 export interface AuthContext {
@@ -96,13 +98,10 @@ export function requireRole(allowedRoles: string[]) {
  * When executing queries inside a transaction, call this to set `app.current_tenant_id`.
  */
 export async function setTenantContext(
-  sqlClient: {
-    unsafe: (query: string, params?: unknown[]) => Promise<unknown>;
-  },
+  tx: PgTransaction<any, any, any>,
   tenantId: string,
 ) {
-  await sqlClient.unsafe(
-    `SELECT set_config('app.current_tenant_id', $1, true)`,
-    [tenantId],
+  await tx.execute(
+    sql`SELECT set_config('app.current_tenant_id', ${tenantId}, true)`,
   );
 }

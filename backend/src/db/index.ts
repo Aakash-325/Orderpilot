@@ -20,4 +20,4 @@ export const db = drizzle(sql, { schema });
 // sql is the underlying Postgres.js client. We keep it available so we can explicitly close its connections during shutdown.
 // db is the Drizzle interface used for typed queries.
 // schema lets Drizzle infer table and column types from your definitions.
-// max: 10 limits this process to ten pooled connections as an initial local default.s
+// max: 10 limits this process to ten pooled connections as an initial local default.

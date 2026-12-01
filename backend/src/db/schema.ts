@@ -4,6 +4,7 @@ import {
   timestamp,
   uuid,
   uniqueIndex,
+  index,
 } from "drizzle-orm/pg-core";
 
 // 1. Tenants (businesses)
@@ -16,7 +17,15 @@ export const tenant = pgTable("tenants", {
   })
     .notNull()
     .defaultNow(),
+  updatedAt: timestamp("updated_at", {
+    withTimezone: true,
+  })
+    .notNull()
+    .defaultNow(),
 });
+
+// Alias for plural export consistency
+export const tenants = tenant;
 
 // 2. Users
 export const users = pgTable("users", {
@@ -25,7 +34,7 @@ export const users = pgTable("users", {
   email: text("email").notNull().unique(),
   passwordHash: text("password_hash").notNull(),
   accountType: text("account_type").notNull().default("business_user"),
-  status: text("status").notNull().default("pending_verification"),
+  status: text("status").notNull().default("active"),
   emailVerifiedAt: timestamp("email_verified_at", {
     withTimezone: true,
   }),
@@ -72,5 +81,6 @@ export const tenantMemberships = pgTable(
   (table) => [
     // MVP: one business membership per user
     uniqueIndex("tenant_memberships_user_id_unique").on(table.userId),
+    index("tenant_memberships_tenant_id_idx").on(table.tenantId),
   ],
 );

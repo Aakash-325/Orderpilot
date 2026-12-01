@@ -18,3 +18,9 @@ npm-debug.log*
 
 # OS files
 .DS_Store
+
+# OpenSpec
+openspec/
+
+# AI Agent Skills
+.agents/

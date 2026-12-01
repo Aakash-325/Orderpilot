@@ -1,15 +1,8 @@
-
-import "dotenv/config";
 import { createClient } from "redis";
+import { config } from "./config.js";
 
-const redisUrl = process.env.REDIS_URL;
-
-if (!redisUrl) {
-  throw new Error("REDIS_URL is not configured");
-}
- 
 export const redis = createClient({
-  url: redisUrl,
+  url: config.redis_url,
   socket: {
     reconnectStrategy: (retries) => {
       if (retries >= 5) {

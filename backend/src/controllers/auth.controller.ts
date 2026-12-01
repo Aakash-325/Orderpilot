@@ -1,6 +1,5 @@
-import crypto from "node:crypto";
 import type { Request, Response } from "express";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import { z } from "zod";
@@ -8,6 +7,8 @@ import { db } from "../db/index.js";
 import { users, tenant, tenantMemberships } from "../db/schema.js";
 import { config } from "../config/config.js";
 import type { AuthenticatedRequest } from "../middleware/auth.middleware.js";
+
+const DUMMY_HASH = "$2b$12$e80M4v9Zl0zZzZzZzZzZz.zZzZzZzZzZzZzZzZzZzZzZzZzZzZzZ";
 
 // Zod schemas for input validation
 export const registerSchema = z.object({
@@ -111,15 +112,23 @@ export const register = async (req: Request, res: Response) => {
     const result = await db.transaction(async (tx) => {
       // 1. Generate unique tenant slug
       const baseSlug = generateSlug(businessName);
-      const [existingSlug] = await tx
-        .select({ id: tenant.id })
-        .from(tenant)
-        .where(eq(tenant.slug, baseSlug))
-        .limit(1);
+      let slug = baseSlug;
+      let counter = 2;
 
-      const slug = existingSlug
-        ? `${baseSlug}-${crypto.randomBytes(2).toString("hex")}`
-        : baseSlug;
+      while (true) {
+        const [existingSlug] = await tx
+          .select({ id: tenant.id })
+          .from(tenant)
+          .where(eq(tenant.slug, slug))
+          .limit(1);
+
+        if (!existingSlug) {
+          break;
+        }
+
+        slug = `${baseSlug}-${counter}`;
+        counter++;
+      }
 
       const [newTenant] = await tx
         .insert(tenant)
@@ -199,7 +208,17 @@ export const register = async (req: Request, res: Response) => {
         status: result.membership.status,
       },
     });
-  } catch (error) {
+  } catch (error: any) {
+    if (
+      error &&
+      typeof error === "object" &&
+      ("code" in error && error.code === "23505")
+    ) {
+      return res.status(409).json({
+        message: "Email or business name already exists",
+      });
+    }
+
     console.error("Registration error:", error);
     return res.status(500).json({
       message: "Internal server error",
@@ -234,6 +253,7 @@ export const login = async (req: Request, res: Response) => {
       .limit(1);
 
     if (!user) {
+      await bcrypt.compare(password, DUMMY_HASH);
       return res.status(401).json({
         message: "Invalid email or password",
       });
@@ -242,6 +262,12 @@ export const login = async (req: Request, res: Response) => {
     if (user.status === "suspended") {
       return res.status(403).json({
         message: "Account has been suspended. Please contact support.",
+      });
+    }
+
+    if (user.status === "pending_verification") {
+      return res.status(403).json({
+        message: "Please verify your email address before logging in.",
       });
     }
 
@@ -265,7 +291,12 @@ export const login = async (req: Request, res: Response) => {
       })
       .from(tenantMemberships)
       .innerJoin(tenant, eq(tenantMemberships.tenantId, tenant.id))
-      .where(eq(tenantMemberships.userId, user.id))
+      .where(
+        and(
+          eq(tenantMemberships.userId, user.id),
+          eq(tenantMemberships.status, "active"),
+        ),
+      )
       .limit(1);
 
     const activeMembership = memberships[0];
@@ -343,6 +374,17 @@ export const getMe = async (req: AuthenticatedRequest, res: Response) => {
       });
     }
 
+    const whereConditions = req.auth?.tenantId
+      ? and(
+          eq(tenantMemberships.userId, user.id),
+          eq(tenantMemberships.tenantId, req.auth.tenantId),
+          eq(tenantMemberships.status, "active"),
+        )
+      : and(
+          eq(tenantMemberships.userId, user.id),
+          eq(tenantMemberships.status, "active"),
+        );
+
     const memberships = await db
       .select({
         membershipId: tenantMemberships.id,
@@ -354,7 +396,7 @@ export const getMe = async (req: AuthenticatedRequest, res: Response) => {
       })
       .from(tenantMemberships)
       .innerJoin(tenant, eq(tenantMemberships.tenantId, tenant.id))
-      .where(eq(tenantMemberships.userId, user.id))
+      .where(whereConditions)
       .limit(1);
 
     const activeMembership = memberships[0];
