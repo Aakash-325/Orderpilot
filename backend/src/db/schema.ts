@@ -84,3 +84,35 @@ export const tenantMemberships = pgTable(
     index("tenant_memberships_tenant_id_idx").on(table.tenantId),
   ],
 );
+
+export type AuthTokenType = "email_verification" | "password_reset";
+
+// 4. Auth tokens (email verification & future password reset)
+export const authTokens = pgTable(
+  "auth_tokens",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, {
+        onDelete: "cascade",
+      }),
+    type: text("type").$type<AuthTokenType>().notNull(),
+    tokenHash: text("token_hash").notNull(),
+    expiresAt: timestamp("expires_at", {
+      withTimezone: true,
+    }).notNull(),
+    usedAt: timestamp("used_at", {
+      withTimezone: true,
+    }),
+    createdAt: timestamp("created_at", {
+      withTimezone: true,
+    })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("auth_tokens_token_hash_unique").on(table.tokenHash),
+    index("auth_tokens_user_id_type_idx").on(table.userId, table.type),
+  ],
+);

@@ -18,8 +18,12 @@ const envSchema = z
       .default("default_dev_secret_orderpilot_min32chars"),
     JWT_EXPIRES_IN: z.string().default("15m"),
     CORS_ORIGIN: z.string().default("http://localhost:5173"),
+    FRONTEND_URL: z.string().url().default("http://localhost:5173"),
     BREVO_SMTP_USER: z.string().optional(),
     BREVO_SMTP_KEY: z.string().optional(),
+    EMAIL_FROM: z.string().min(1).default("OrderPilot <no-reply@orderpilot.local>"),
+    EMAIL_VERIFICATION_TTL_HOURS: z.coerce.number().positive().default(24),
+    EMAIL_VERIFICATION_RESEND_COOLDOWN_SECONDS: z.coerce.number().nonnegative().default(60),
   })
   .refine(
     (data) =>
@@ -29,6 +33,17 @@ const envSchema = z
     {
       message: "JWT_SECRET must be explicitly set and not use default dev secret in production",
       path: ["JWT_SECRET"],
+    },
+  )
+  .refine(
+    (data) =>
+      data.NODE_ENV !== "production" ||
+      (Boolean(data.BREVO_SMTP_USER) &&
+        Boolean(data.BREVO_SMTP_KEY) &&
+        Boolean(process.env.EMAIL_FROM)),
+    {
+      message: "BREVO_SMTP_USER, BREVO_SMTP_KEY, and EMAIL_FROM must be set in production",
+      path: ["BREVO_SMTP_USER"],
     },
   );
 
@@ -42,6 +57,10 @@ export const config = {
   jwt_secret: env.JWT_SECRET,
   jwt_expires_in: env.JWT_EXPIRES_IN,
   cors_origin: env.CORS_ORIGIN,
+  frontend_url: env.FRONTEND_URL.replace(/\/+$/, ""),
   brevo_user: env.BREVO_SMTP_USER,
   brevo_key: env.BREVO_SMTP_KEY,
+  email_from: env.EMAIL_FROM,
+  email_verification_ttl_hours: env.EMAIL_VERIFICATION_TTL_HOURS,
+  email_verification_resend_cooldown_seconds: env.EMAIL_VERIFICATION_RESEND_COOLDOWN_SECONDS,
 };

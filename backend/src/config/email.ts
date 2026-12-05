@@ -1,17 +1,18 @@
-import { config } from './config.js';
-import nodemailer from 'nodemailer';
+import nodemailer from "nodemailer";
+import { config } from "./config.js";
 
-const transporter = nodemailer.createTransport({
-    host:"smtp-relay.brevo.com",
-    port:587,
-    secure:false,
-    auth:{
+const hasSmtpCredentials = Boolean(config.brevo_user && config.brevo_key);
+
+export const transporter = hasSmtpCredentials
+  ? nodemailer.createTransport({
+      host: "smtp-relay.brevo.com",
+      port: 587,
+      secure: false,
+      auth: {
         user: config.brevo_user,
-        pass: config.brevo_key
-    }
-})
+        pass: config.brevo_key,
+      },
+    })
+  : null;
 
-await transporter.verify();
-
-console.log("SMTP connection successful");
 export default transporter;

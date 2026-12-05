@@ -1,14 +1,25 @@
 import type { Request, Response } from "express";
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq, gt, isNull } from "drizzle-orm";
+import type { PgTransaction } from "drizzle-orm/pg-core";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import { z } from "zod";
 import { db } from "../db/index.js";
-import { users, tenant, tenantMemberships } from "../db/schema.js";
+import { authTokens, users, tenant, tenantMemberships } from "../db/schema.js";
 import { config } from "../config/config.js";
 import type { AuthenticatedRequest } from "../middleware/auth.middleware.js";
+import { sendVerificationEmail } from "../services/email.service.js";
+import { generateOpaqueToken, hashToken } from "../utils/token.js";
 
 const DUMMY_HASH = "$2b$12$e80M4v9Zl0zZzZzZzZzZz.zZzZzZzZzZzZzZzZzZzZzZzZzZzZzZ";
+const RESEND_GENERIC_MESSAGE =
+  "If an unverified account exists for this email, a verification link has been sent.";
+
+const emailField = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .email("Invalid email address");
 
 // Zod schemas for input validation
 export const registerSchema = z.object({
@@ -17,11 +28,7 @@ export const registerSchema = z.object({
     .trim()
     .min(2, "Name must be at least 2 characters")
     .max(100, "Name must not exceed 100 characters"),
-  email: z
-    .string()
-    .trim()
-    .toLowerCase()
-    .email("Invalid email address"),
+  email: emailField,
   password: z
     .string()
     .min(8, "Password must be at least 8 characters")
@@ -34,12 +41,16 @@ export const registerSchema = z.object({
 });
 
 export const loginSchema = z.object({
-  email: z
-    .string()
-    .trim()
-    .toLowerCase()
-    .email("Invalid email address"),
+  email: emailField,
   password: z.string().min(1, "Password is required"),
+});
+
+export const verifyEmailSchema = z.object({
+  token: z.string().trim().min(1, "Verification token is required"),
+});
+
+export const resendVerificationSchema = z.object({
+  email: emailField,
 });
 
 export function generateSlug(name: string): string {
@@ -70,15 +81,47 @@ function createToken(payload: {
   });
 }
 
+async function issueEmailVerificationToken(
+  tx: PgTransaction<any, any, any>,
+  userId: string,
+): Promise<string> {
+  const now = new Date();
+  await tx
+    .update(authTokens)
+    .set({ usedAt: now })
+    .where(
+      and(
+        eq(authTokens.userId, userId),
+        eq(authTokens.type, "email_verification"),
+        isNull(authTokens.usedAt),
+      ),
+    );
+
+  const { rawToken, tokenHash } = generateOpaqueToken();
+  const expiresAt = new Date(
+    now.getTime() + config.email_verification_ttl_hours * 60 * 60 * 1000,
+  );
+
+  await tx.insert(authTokens).values({
+    userId,
+    type: "email_verification",
+    tokenHash,
+    expiresAt,
+  });
+
+  return rawToken;
+}
+
 /**
  * Register handler:
  * - Accepts name, email, password, and businessName.
  * - Enforces business_user account type (never allows public platform admin creation).
  * - Executes within a single atomic database transaction:
  *   1. Creates tenant record with unique slug.
- *   2. Creates user record with hashed password.
+ *   2. Creates user record with hashed password and 'pending_verification' status.
  *   3. Creates tenant_memberships record with 'owner' role.
- * - Generates JWT access token with user ID, tenant ID, and role.
+ *   4. Issues an email verification token.
+ * - Sends verification email after transaction commit.
  */
 export const register = async (req: Request, res: Response) => {
   try {
@@ -142,7 +185,7 @@ export const register = async (req: Request, res: Response) => {
         throw new Error("Failed to create business workspace");
       }
 
-      // 2. Create user (always business_user, never platform admin)
+      // 2. Create user (always business_user, pending email verification)
       const [newUser] = await tx
         .insert(users)
         .values({
@@ -150,7 +193,7 @@ export const register = async (req: Request, res: Response) => {
           email,
           passwordHash: hashedPassword,
           accountType: "business_user",
-          status: "active",
+          status: "pending_verification",
         })
         .returning();
 
@@ -173,29 +216,38 @@ export const register = async (req: Request, res: Response) => {
         throw new Error("Failed to create tenant membership");
       }
 
+      // 4. Issue email verification token
+      const verificationToken = await issueEmailVerificationToken(tx, newUser.id);
+
       return {
         user: newUser,
         tenant: newTenant,
         membership,
+        verificationToken,
       };
     });
 
-    const token = createToken({
-      userId: result.user.id,
-      email: result.user.email,
-      tenantId: result.tenant.id,
-      role: result.membership.role,
-    });
+    try {
+      await sendVerificationEmail({
+        to: result.user.email,
+        name: result.user.name,
+        rawToken: result.verificationToken,
+      });
+    } catch (emailError) {
+      console.error("Failed to send verification email:", emailError);
+    }
 
     return res.status(201).json({
-      message: "Registration successful",
-      token,
+      message:
+        "Registration successful. Please check your email to verify your account.",
+      requiresVerification: true,
       user: {
         id: result.user.id,
         name: result.user.name,
         email: result.user.email,
         accountType: result.user.accountType,
         status: result.user.status,
+        emailVerifiedAt: result.user.emailVerifiedAt,
       },
       tenant: {
         id: result.tenant.id,
@@ -259,6 +311,14 @@ export const login = async (req: Request, res: Response) => {
       });
     }
 
+    const isValidPassword = await bcrypt.compare(password, user.passwordHash);
+
+    if (!isValidPassword) {
+      return res.status(401).json({
+        message: "Invalid email or password",
+      });
+    }
+
     if (user.status === "suspended") {
       return res.status(403).json({
         message: "Account has been suspended. Please contact support.",
@@ -268,14 +328,6 @@ export const login = async (req: Request, res: Response) => {
     if (user.status === "pending_verification") {
       return res.status(403).json({
         message: "Please verify your email address before logging in.",
-      });
-    }
-
-    const isValidPassword = await bcrypt.compare(password, user.passwordHash);
-
-    if (!isValidPassword) {
-      return res.status(401).json({
-        message: "Invalid email or password",
       });
     }
 
@@ -323,6 +375,7 @@ export const login = async (req: Request, res: Response) => {
         email: user.email,
         accountType: user.accountType,
         status: user.status,
+        emailVerifiedAt: user.emailVerifiedAt,
       },
       tenant: {
         id: activeMembership.tenantId,
@@ -362,6 +415,7 @@ export const getMe = async (req: AuthenticatedRequest, res: Response) => {
         email: users.email,
         accountType: users.accountType,
         status: users.status,
+        emailVerifiedAt: users.emailVerifiedAt,
         createdAt: users.createdAt,
       })
       .from(users)
@@ -371,6 +425,15 @@ export const getMe = async (req: AuthenticatedRequest, res: Response) => {
     if (!user) {
       return res.status(404).json({
         message: "User not found",
+      });
+    }
+
+    if (user.status !== "active") {
+      return res.status(403).json({
+        message:
+          user.status === "pending_verification"
+            ? "Please verify your email address before logging in."
+            : "Account is not active",
       });
     }
 
@@ -420,6 +483,179 @@ export const getMe = async (req: AuthenticatedRequest, res: Response) => {
     });
   } catch (error) {
     console.error("GetMe error:", error);
+    return res.status(500).json({
+      message: "Internal server error",
+    });
+  }
+};
+
+/**
+ * Verify email handler (POST /api/auth/verify-email):
+ * - Validates and hashes the submitted verification token.
+ * - Atomically claims an unused, unexpired email_verification token.
+ * - Activates the user account and records emailVerifiedAt.
+ */
+export const verifyEmail = async (req: Request, res: Response) => {
+  try {
+    const parseResult = verifyEmailSchema.safeParse(req.body);
+
+    if (!parseResult.success) {
+      return res.status(400).json({
+        message: "Validation failed",
+        errors: parseResult.error.flatten().fieldErrors,
+      });
+    }
+
+    const tokenHash = hashToken(parseResult.data.token);
+    const now = new Date();
+
+    const outcome = await db.transaction(async (tx) => {
+      const [claimedToken] = await tx
+        .update(authTokens)
+        .set({ usedAt: now })
+        .where(
+          and(
+            eq(authTokens.tokenHash, tokenHash),
+            eq(authTokens.type, "email_verification"),
+            isNull(authTokens.usedAt),
+            gt(authTokens.expiresAt, now),
+          ),
+        )
+        .returning({
+          userId: authTokens.userId,
+        });
+
+      if (!claimedToken) {
+        return {
+          status: 400 as const,
+          message: "Invalid or expired verification token",
+        };
+      }
+
+      const [user] = await tx
+        .select({
+          id: users.id,
+          status: users.status,
+          emailVerifiedAt: users.emailVerifiedAt,
+        })
+        .from(users)
+        .where(eq(users.id, claimedToken.userId))
+        .limit(1);
+
+      if (!user) {
+        return {
+          status: 400 as const,
+          message: "Invalid or expired verification token",
+        };
+      }
+
+      if (user.status === "suspended") {
+        return {
+          status: 403 as const,
+          message: "Account has been suspended. Please contact support.",
+        };
+      }
+
+      if (user.status === "pending_verification") {
+        await tx
+          .update(users)
+          .set({
+            status: "active",
+            emailVerifiedAt: user.emailVerifiedAt ?? now,
+            updatedAt: now,
+          })
+          .where(eq(users.id, user.id));
+      }
+
+      return {
+        status: 200 as const,
+        message: "Email verified successfully. You can now log in.",
+      };
+    });
+
+    return res.status(outcome.status).json({ message: outcome.message });
+  } catch (error) {
+    console.error("VerifyEmail error:", error);
+    return res.status(500).json({
+      message: "Internal server error",
+    });
+  }
+};
+
+/**
+ * Resend verification email handler (POST /api/auth/resend-verification):
+ * - Always returns a generic 200 response to prevent user enumeration.
+ * - Enforces a per-account resend cooldown before issuing a new token.
+ */
+export const resendVerification = async (req: Request, res: Response) => {
+  try {
+    const parseResult = resendVerificationSchema.safeParse(req.body);
+
+    if (!parseResult.success) {
+      return res.status(400).json({
+        message: "Validation failed",
+        errors: parseResult.error.flatten().fieldErrors,
+      });
+    }
+
+    const { email } = parseResult.data;
+
+    const [user] = await db
+      .select({
+        id: users.id,
+        name: users.name,
+        email: users.email,
+        status: users.status,
+      })
+      .from(users)
+      .where(eq(users.email, email))
+      .limit(1);
+
+    if (!user || user.status !== "pending_verification") {
+      return res.status(200).json({ message: RESEND_GENERIC_MESSAGE });
+    }
+
+    const cooldownMs =
+      config.email_verification_resend_cooldown_seconds * 1000;
+
+    if (cooldownMs > 0) {
+      const [latestToken] = await db
+        .select({ createdAt: authTokens.createdAt })
+        .from(authTokens)
+        .where(
+          and(
+            eq(authTokens.userId, user.id),
+            eq(authTokens.type, "email_verification"),
+          ),
+        )
+        .orderBy(desc(authTokens.createdAt))
+        .limit(1);
+
+      if (
+        latestToken &&
+        Date.now() - latestToken.createdAt.getTime() < cooldownMs
+      ) {
+        return res.status(200).json({ message: RESEND_GENERIC_MESSAGE });
+      }
+    }
+
+    const rawToken = await db.transaction(async (tx) =>
+      issueEmailVerificationToken(tx, user.id),
+    );
+
+    try {
+      await sendVerificationEmail({
+        to: user.email,
+        name: user.name,
+        rawToken,
+      });
+    } catch (emailError) {
+      console.error("Failed to resend verification email:", emailError);
+    }
+
+    return res.status(200).json({ message: RESEND_GENERIC_MESSAGE });
+  } catch (error) {
+    console.error("ResendVerification error:", error);
     return res.status(500).json({
       message: "Internal server error",
     });

@@ -15,6 +15,13 @@
       "when": 1793032440472,
       "tag": "0001_neat_old_lace",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796454680993,
+      "tag": "0002_outstanding_quasimodo",
+      "breakpoints": true
     }
   ]
 }
