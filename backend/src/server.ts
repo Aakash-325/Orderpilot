@@ -20,6 +20,23 @@ app.get("/", (_req, res) => {
   res.send("Welcome to the OrderPilot API!");
 });
 
+app.get("/api/health", async (_req, res) => {
+  try {
+    await sql`SELECT 1`;
+    res.status(200).json({
+      status: "healthy",
+      application: "OrderPilot API",
+      timestamp: new Date().toISOString(),
+    });
+  } catch {
+    res.status(503).json({
+      status: "unhealthy",
+      application: "OrderPilot API",
+      timestamp: new Date().toISOString(),
+    });
+  }
+});
+
 app.use("/api/auth", authRouter);
 
 // Catch-all 404 handler for unmatched routes
