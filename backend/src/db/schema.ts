@@ -57,6 +57,7 @@ export const tenantMemberships = pgTable(
     id: uuid("id").primaryKey().defaultRandom(),
     userId: uuid("user_id")
       .notNull()
+      .unique()
       .references(() => users.id, {
         onDelete: "cascade",
       }),
@@ -78,11 +79,7 @@ export const tenantMemberships = pgTable(
       .notNull()
       .defaultNow(),
   },
-  (table) => [
-    // MVP: one business membership per user
-    uniqueIndex("tenant_memberships_user_id_unique").on(table.userId),
-    index("tenant_memberships_tenant_id_idx").on(table.tenantId),
-  ],
+  (table) => [index("tenant_memberships_tenant_id_idx").on(table.tenantId)],
 );
 
 export type AuthTokenType = "email_verification" | "password_reset";
@@ -98,7 +95,7 @@ export const authTokens = pgTable(
         onDelete: "cascade",
       }),
     type: text("type").$type<AuthTokenType>().notNull(),
-    tokenHash: text("token_hash").notNull(),
+    tokenHash: text("token_hash").notNull().unique(),
     expiresAt: timestamp("expires_at", {
       withTimezone: true,
     }).notNull(),
@@ -112,7 +109,6 @@ export const authTokens = pgTable(
       .defaultNow(),
   },
   (table) => [
-    uniqueIndex("auth_tokens_token_hash_unique").on(table.tokenHash),
     index("auth_tokens_user_id_type_idx").on(table.userId, table.type),
   ],
 );

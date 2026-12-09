@@ -24,6 +24,7 @@ const envSchema = z
     EMAIL_FROM: z.string().min(1).default("OrderPilot <no-reply@orderpilot.local>"),
     EMAIL_VERIFICATION_TTL_HOURS: z.coerce.number().positive().default(24),
     EMAIL_VERIFICATION_RESEND_COOLDOWN_SECONDS: z.coerce.number().nonnegative().default(60),
+    PASSWORD_RESET_TTL_MINUTES: z.coerce.number().positive().default(30),
   })
   .refine(
     (data) =>
@@ -63,4 +64,5 @@ export const config = {
   email_from: env.EMAIL_FROM,
   email_verification_ttl_hours: env.EMAIL_VERIFICATION_TTL_HOURS,
   email_verification_resend_cooldown_seconds: env.EMAIL_VERIFICATION_RESEND_COOLDOWN_SECONDS,
+  password_reset_ttl_minutes: env.PASSWORD_RESET_TTL_MINUTES,
 };

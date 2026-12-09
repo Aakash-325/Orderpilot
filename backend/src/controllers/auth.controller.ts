@@ -1,19 +1,31 @@
 import type { Request, Response } from "express";
-import { and, desc, eq, gt, isNull } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, min } from "drizzle-orm";
 import type { PgTransaction } from "drizzle-orm/pg-core";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import { z } from "zod";
 import { db } from "../db/index.js";
-import { authTokens, users, tenant, tenantMemberships } from "../db/schema.js";
+import {
+  authTokens,
+  users,
+  tenant,
+  tenantMemberships,
+  type AuthTokenType,
+} from "../db/schema.js";
 import { config } from "../config/config.js";
 import type { AuthenticatedRequest } from "../middleware/auth.middleware.js";
-import { sendVerificationEmail } from "../services/email.service.js";
+import {
+  resetPasswordEmail,
+  sendVerificationEmail,
+} from "../services/email.service.js";
 import { generateOpaqueToken, hashToken } from "../utils/token.js";
 
-const DUMMY_HASH = "$2b$12$e80M4v9Zl0zZzZzZzZzZz.zZzZzZzZzZzZzZzZzZzZzZzZzZzZzZ";
+const DUMMY_HASH =
+  "$2b$12$e80M4v9Zl0zZzZzZzZzZz.zZzZzZzZzZzZzZzZzZzZzZzZzZzZzZ";
 const RESEND_GENERIC_MESSAGE =
   "If an unverified account exists for this email, a verification link has been sent.";
+const PASSWORD_RESET_GENERIC_MESSAGE =
+  "If an account exists for this email, a password reset link has been sent.";
 
 const emailField = z
   .string()
@@ -53,6 +65,18 @@ export const resendVerificationSchema = z.object({
   email: emailField,
 });
 
+export const forgotPasswordSchema = z.object({
+  email: emailField,
+});
+
+export const resetPasswordSchema = z.object({
+  token: z.string().trim().min(1, "Reset token is required"),
+  password: z
+    .string()
+    .min(8, "Password must be at least 8 characters")
+    .max(72, "Password must not exceed 72 characters"),
+});
+
 export function generateSlug(name: string): string {
   const base = name
     .toLowerCase()
@@ -81,9 +105,31 @@ function createToken(payload: {
   });
 }
 
+async function isTokenInCooldown(
+  userId: string,
+  type: AuthTokenType,
+): Promise<boolean> {
+  const cooldownMs = config.email_verification_resend_cooldown_seconds * 1000;
+  if (cooldownMs <= 0) {
+    return false;
+  }
+
+  const [latestToken] = await db
+    .select({ createdAt: authTokens.createdAt })
+    .from(authTokens)
+    .where(and(eq(authTokens.userId, userId), eq(authTokens.type, type)))
+    .orderBy(desc(authTokens.createdAt))
+    .limit(1);
+
+  return Boolean(
+    latestToken && Date.now() - latestToken.createdAt.getTime() < cooldownMs,
+  );
+}
+
 async function issueEmailVerificationToken(
   tx: PgTransaction<any, any, any>,
   userId: string,
+  type: AuthTokenType = "email_verification",
 ): Promise<string> {
   const now = new Date();
   await tx
@@ -92,19 +138,23 @@ async function issueEmailVerificationToken(
     .where(
       and(
         eq(authTokens.userId, userId),
-        eq(authTokens.type, "email_verification"),
+        eq(authTokens.type, type),
         isNull(authTokens.usedAt),
       ),
     );
 
   const { rawToken, tokenHash } = generateOpaqueToken();
+
   const expiresAt = new Date(
-    now.getTime() + config.email_verification_ttl_hours * 60 * 60 * 1000,
+    now.getTime() +
+      (type === "password_reset"
+        ? config.password_reset_ttl_minutes * 60 * 1000
+        : config.email_verification_ttl_hours * 60 * 60 * 1000),
   );
 
   await tx.insert(authTokens).values({
     userId,
-    type: "email_verification",
+    type,
     tokenHash,
     expiresAt,
   });
@@ -217,7 +267,11 @@ export const register = async (req: Request, res: Response) => {
       }
 
       // 4. Issue email verification token
-      const verificationToken = await issueEmailVerificationToken(tx, newUser.id);
+      const verificationToken = await issueEmailVerificationToken(
+        tx,
+        newUser.id,
+        "email_verification",
+      );
 
       return {
         user: newUser,
@@ -264,7 +318,8 @@ export const register = async (req: Request, res: Response) => {
     if (
       error &&
       typeof error === "object" &&
-      ("code" in error && error.code === "23505")
+      "code" in error &&
+      error.code === "23505"
     ) {
       return res.status(409).json({
         message: "Email or business name already exists",
@@ -615,28 +670,8 @@ export const resendVerification = async (req: Request, res: Response) => {
       return res.status(200).json({ message: RESEND_GENERIC_MESSAGE });
     }
 
-    const cooldownMs =
-      config.email_verification_resend_cooldown_seconds * 1000;
-
-    if (cooldownMs > 0) {
-      const [latestToken] = await db
-        .select({ createdAt: authTokens.createdAt })
-        .from(authTokens)
-        .where(
-          and(
-            eq(authTokens.userId, user.id),
-            eq(authTokens.type, "email_verification"),
-          ),
-        )
-        .orderBy(desc(authTokens.createdAt))
-        .limit(1);
-
-      if (
-        latestToken &&
-        Date.now() - latestToken.createdAt.getTime() < cooldownMs
-      ) {
-        return res.status(200).json({ message: RESEND_GENERIC_MESSAGE });
-      }
+    if (await isTokenInCooldown(user.id, "email_verification")) {
+      return res.status(200).json({ message: RESEND_GENERIC_MESSAGE });
     }
 
     const rawToken = await db.transaction(async (tx) =>
@@ -656,6 +691,151 @@ export const resendVerification = async (req: Request, res: Response) => {
     return res.status(200).json({ message: RESEND_GENERIC_MESSAGE });
   } catch (error) {
     console.error("ResendVerification error:", error);
+    return res.status(500).json({
+      message: "Internal server error",
+    });
+  }
+};
+
+export const forgotPassword = async (req: Request, res: Response) => {
+  try {
+    const parseResult = forgotPasswordSchema.safeParse(req.body);
+
+    if (!parseResult.success) {
+      return res.status(400).json({
+        message: "Validation failed",
+        errors: parseResult.error.flatten().fieldErrors,
+      });
+    }
+
+    const { email } = parseResult.data;
+
+    const [user] = await db
+      .select({
+        id: users.id,
+        email: users.email,
+        name: users.name,
+        status: users.status,
+      })
+      .from(users)
+      .where(eq(users.email, email))
+      .limit(1);
+
+    if (!user || user.status !== "active") {
+      return res.status(200).json({ message: PASSWORD_RESET_GENERIC_MESSAGE });
+    }
+
+    if (await isTokenInCooldown(user.id, "password_reset")) {
+      return res.status(200).json({ message: PASSWORD_RESET_GENERIC_MESSAGE });
+    }
+
+    const resetToken = await db.transaction(async (tx) =>
+      issueEmailVerificationToken(tx, user.id, "password_reset"),
+    );
+
+    try {
+      await resetPasswordEmail({
+        to: user.email,
+        name: user.name,
+        rawToken: resetToken,
+      });
+    } catch (emailError) {
+      console.error("Failed to send password reset email:", emailError);
+    }
+
+    return res.status(200).json({ message: PASSWORD_RESET_GENERIC_MESSAGE });
+  } catch (error) {
+    console.error("ForgotPassword error:", error);
+    return res.status(500).json({
+      message: "Internal server error",
+    });
+  }
+};
+
+export const resetPassword = async (req: Request, res: Response) => {
+  try {
+    const parseResult = resetPasswordSchema.safeParse(req.body);
+
+    if (!parseResult.success) {
+      return res.status(400).json({
+        message: "Validation failed",
+        errors: parseResult.error.flatten().fieldErrors,
+      });
+    }
+
+    const { token, password } = parseResult.data;
+    const tokenHash = hashToken(token);
+    const now = new Date();
+
+    const result = await db.transaction(async (tx) => {
+      const [markToken] = await tx
+        .update(authTokens)
+        .set({ usedAt: now })
+        .where(
+          and(
+            eq(authTokens.tokenHash, tokenHash),
+            eq(authTokens.type, "password_reset"),
+            gt(authTokens.expiresAt, now),
+            isNull(authTokens.usedAt),
+          ),
+        )
+        .returning({
+          userId: authTokens.userId,
+        });
+
+      if (!markToken) {
+        return {
+          status: 400 as const,
+          message: "Invalid or expired reset token",
+        };
+      }
+
+      const [user] = await tx
+        .select({
+          id: users.id,
+          status: users.status,
+        })
+        .from(users)
+        .where(eq(users.id, markToken.userId))
+        .limit(1);
+
+      if (!user) {
+        return {
+          status: 400 as const,
+          message: "Invalid or expired reset token",
+        };
+      }
+
+      if (user.status === "suspended") {
+        return {
+          status: 403 as const,
+          message: "Account has been suspended. Please contact support.",
+        };
+      }
+
+      if (user.status !== "active") {
+        return {
+          status: 403 as const,
+          message: "Please verify your email address before resetting your password.",
+        };
+      }
+
+      const passwordHash = await bcrypt.hash(password, 12);
+
+      await tx
+        .update(users)
+        .set({ passwordHash, updatedAt: now })
+        .where(eq(users.id, user.id));
+
+      return {
+        status: 200 as const,
+        message: "Password reset successful. You can now log in.",
+      };
+    });
+
+    return res.status(result.status).json({ message: result.message });
+  } catch (error) {
+    console.error("ResetPassword error:", error);
     return res.status(500).json({
       message: "Internal server error",
     });
