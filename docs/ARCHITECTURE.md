@@ -1,0 +1,223 @@
+# OrderPilot — System & Software Architecture
+
+**Architecture Style:** Modular Monolith (Backend) + Feature-Sliced SPA (Frontend)  
+**Multi-Tenancy Model:** Shared Database, Shared Tables (`tenant_id`), Server-Resolved Context + PostgreSQL Row-Level Security (RLS)
+
+---
+
+## 1. System Context
+
+```text
++-------------------------------------------------------------------+
+|                        CLIENTS & CHANNELS                         |
+|                                                                   |
+|  Business Users (Browser)    Platform Admins    External Channels |
+|  (Owner/Manager/Employee)    (Internal Staff)   (WA / IG / Web)   |
++-------------+------------------------+------------------+---------+
+              |                        |                  |
+              | HTTPS / REST           | HTTPS / REST     | Signed Webhooks
+              v                        v                  |
++-----------------------------------------------+         |
+|          FRONTEND (React 19 + Vite)           |         |
+|  - Business Dashboard (/...)                  |         |
+|  - Platform Admin (/admin/...) [Planned]      |         |
++-----------------------+-----------------------+         |
+                        | JSON over REST                  |
+                        v                                 v
++-------------------------------------------------------------------+
+|             BACKEND API (Node.js + Express 5 + TS)                |
+|                                                                   |
+|  Middleware: Helmet -> CORS -> Logger -> JSON -> RateLimiter      |
+|  Security:   JWT Auth -> Tenant Resolution -> RBAC / Admin Guard  |
+|  Modules:    Auth | Tenants | Customers | Products | Inventory    |
+|              Orders | Payments | Shipping | Channels | Reports    |
++-------+-------------------------+------------------------+--------+
+        |                         |                        |
+        v                         v                        v
++---------------+       +-------------------+     +-----------------+
+|  PostgreSQL   |       |       Redis       |     |   Brevo SMTP    |
+|  (Drizzle ORM |       | - Rate Limiting   |     | (Transactional  |
+|   + RLS)      |       | - Async Job Queue |     |  Emails)        |
++---------------+       +-------------------+     +-----------------+
+```
+
+---
+
+## 2. Current vs. Target Codebase Topology
+
+To remain accurate to the verified repository, this section distinguishes what exists today from the target modular structure.
+
+### 2.1 Backend Structure
+
+**Current Implemented Layout (`backend/src/`):**
+```text
+backend/src/
+├── config/
+│   ├── config.ts          # Zod env validation + dotenv resolution
+│   ├── email.ts           # Nodemailer Brevo SMTP transporter
+│   └── redis.ts           # Redis client with reconnect backoff
+├── controllers/
+│   └── auth.controller.ts # Auth handlers + Zod schemas + token helpers
+├── db/
+│   ├── index.ts           # postgres-js pool (max 10) + Drizzle instance
+│   └── schema.ts          # tenants, users, tenantMemberships, authTokens
+├── middleware/
+│   ├── auth.middleware.ts # authenticateToken, requireRole, setTenantContext
+│   └── rateLimit.middleware.ts # Redis INCR/pExpire + in-memory fallback
+├── routes/
+│   └── auth.routes.ts     # /api/auth/* routes + rate limiters
+├── services/
+│   └── email.service.ts   # sendEmail, sendVerificationEmail, resetPasswordEmail
+├── utils/
+│   └── token.ts           # generateOpaqueToken, hashToken (SHA-256)
+└── server.ts              # Express app, /api/health, 404/error handlers, graceful shutdown
+```
+
+**Target Modular Monolith Layout (Phase 1+ Refactor):**
+```text
+backend/src/
+├── app.ts                 # Pure Express app factory (testable via Supertest)
+├── server.ts              # Process boot: DB/Redis connect, app.listen(), SIGINT/SIGTERM
+├── config/                # Validated env, Redis, SMTP, encryption config
+├── db/
+│   ├── index.ts
+│   ├── rls.ts             # withTenantTx(tenantId, callback) executing setTenantContext
+│   └── schema/            # Domain-split Drizzle schema files re-exported via index.ts
+├── middleware/
+│   ├── auth.middleware.ts        # JWT verification (authenticateToken)
+│   ├── tenant.middleware.ts      # Active user + membership + tenant status check
+│   ├── authorization.middleware.ts # RBAC permissions & platform_admin guard
+│   ├── validate.middleware.ts    # Reusable Zod request validator
+│   └── error.middleware.ts       # Centralized error mapper & 404 handler
+├── modules/               # Self-contained business domains
+│   ├── auth/              # *.routes.ts, *.controller.ts, *.service.ts, *.validation.ts
+│   ├── tenants/
+│   ├── customers/
+│   ├── products/
+│   ├── inventory/
+│   ├── orders/
+│   ├── payments/
+│   ├── shipping/
+│   ├── channels/
+│   ├── webhooks/
+│   ├── reports/
+│   └── admin/
+├── services/              # Cross-cutting infrastructure (email, notifications, audit)
+└── utils/                 # token, crypto (AES-256-GCM), response envelope
+```
+
+### 2.2 Frontend Structure
+
+**Current & Target Feature-Sliced Layout (`frontend/src/`):**
+```text
+frontend/src/
+├── app/
+│   ├── providers.tsx      # QueryClientProvider (staleTime 30s, retry 1)
+│   └── router.tsx         # createBrowserRouter (needs auth & role route guards)
+├── components/
+│   ├── ui/                # Shared primitives: Alert, Button, FormField, Input
+│   └── layout/            # [Planned] AppShell, Sidebar, Topbar
+├── features/
+│   ├── auth/              # Implemented: register, login, verify-email; Planned: forgot/reset password
+│   ├── dashboard/         # Implemented: minimal health placeholder; Planned: live KPIs
+│   └── [orders, customers, products, inventory, team, channels, settings, admin]/
+├── lib/
+│   ├── api-client.ts      # Axios instance (needs Bearer token & 401 refresh interceptors)
+│   └── cn.ts
+└── index.css              # Tailwind CSS v4 @theme design tokens
+```
+
+---
+
+## 3. Request Lifecycle & Layer Responsibilities
+
+Every protected tenant API request in the target architecture flows through this pipeline:
+
+```text
+HTTP Request
+  │
+  ├─► Global Middleware: Helmet -> CORS -> Request Logger -> express.json() -> Rate Limiter
+  │
+  ├─► authenticateToken: Verifies Bearer JWT signature & expiry -> attaches req.auth
+  │
+  ├─► resolveTenantContext: Queries/validates active user, active tenant_membership, and tenant
+  │                        (never trusts client-supplied tenantId or role headers/body)
+  │
+  ├─► requirePermission / requireRole: Enforces RBAC (owner / manager / employee)
+  │                                    or requirePlatformAdmin for /admin/*
+  │
+  ├─► validateRequest (Zod): Validates body, query, and route params (400 on error)
+  │
+  ├─► Controller: Thin HTTP adapter extracting validated input and returning JSON response
+  │
+  ├─► Service: Implements business rules & cross-module orchestration (e.g., Order + Inventory)
+  │
+  └─► withTenantTx(tenantId, fn): Opens Drizzle transaction, executes
+        SELECT set_config('app.current_tenant_id', $1, true)
+        and runs tenant-scoped queries under PostgreSQL RLS.
+```
+
+---
+
+## 4. Multi-Tenant Security & Data Isolation
+
+OrderPilot uses **defense-in-depth** across three layers:
+
+1. **Identity & Membership Resolution (Application Layer)**
+   - Users authenticate via email/password (`bcrypt` 12 rounds) and receive a short-lived JWT (`userId`, `email`, `tenantId`, `role`).
+   - Protected routes must verify that the user (`status = 'active'`) holds an active `tenant_memberships` record (`status = 'active'`) for `tenantId`.
+   - Client-supplied `tenant_id` fields in request bodies, query strings, or headers are ignored or rejected.
+
+2. **Query Scoping & Composite Constraints (ORM & Schema Layer)**
+   - All tenant-owned queries explicitly filter by `eq(table.tenantId, ctx.tenantId)`.
+   - Foreign keys between tenant-owned tables use composite constraints `(tenant_id, target_id)` where appropriate so a record in Tenant A can never reference a parent record in Tenant B.
+
+3. **Row-Level Security (PostgreSQL Layer)**
+   - The application connects as a **non-superuser** PostgreSQL role without `BYPASSRLS`.
+   - Every transaction calls `setTenantContext(tx, tenantId)` (`set_config('app.current_tenant_id', tenantId, true)`), which is transaction-local (`is_local = true`) so it cannot leak across pooled connections.
+   - RLS policies enforce `tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid`.
+
+4. **Platform Admin Separation**
+   - `platform_admin` accounts cannot be created via `/register`.
+   - Admin endpoints use dedicated `requirePlatformAdmin` middleware (`accountType === 'platform_admin'`) and write immutable `activity_logs` for every tenant inspection or state change.
+
+---
+
+## 5. Canonical Order & Integration Architecture
+
+### 5.1 Channel-Independent Order Pipeline
+All order sources—manual dashboard orders, WhatsApp, Instagram, website storefronts, and marketplaces—converge into a single `OrderService`:
+
+```text
+[Manual Dashboard] ──────────────────────────────────────┐
+                                                         ▼
+[External Channel] ─► Webhook ─► Signature Check ─► webhook_events (dedup)
+                         │                               │
+                         └─► Redis Queue ─► ChannelAdapter ─► Canonical OrderInput
+                                                               │
+                                                               ▼
+                                                    OrderService.createOrder()
+                                                     (DB Tx + Stock Reserve)
+```
+
+- External HTTP calls never execute inside open PostgreSQL transactions.
+- `channel_credentials` are encrypted using AES-256-GCM before persistence and decrypted only inside server-side integration adapters.
+
+### 5.2 Independent Order Status Dimensions
+Orders track three decoupled axes to avoid ambiguous state combinations:
+- `order_status`: `NEW` -> `CONFIRMED` -> `PROCESSING` -> `PACKED` -> `SHIPPED` -> `DELIVERED` (plus `CANCELLED`, `RETURN_REQUESTED`, `RETURNED`, `REFUNDED`).
+- `payment_status`: `UNPAID` | `PARTIAL` | `PAID` | `REFUNDED`.
+- `fulfillment_status`: `NOT_FULFILLED` | `PARTIAL` | `FULFILLED` | `RETURNED`.
+
+---
+
+## 6. Key Architectural Decisions
+
+| Topic | Decision | Rationale |
+| --- | --- | --- |
+| Backend Structure | Modular monolith (`Express 5` + `TypeScript`) | Single deployment unit with clear module boundaries; avoids microservice network/ops overhead at MVP scale. |
+| Multi-Tenancy | Shared DB + Shared Tables + `tenant_id` + RLS | Lowest operational cost and simplest migrations while preserving strict DB-enforced tenant isolation. |
+| ORM & SQL Control | Drizzle ORM over `postgres-js` | Type-safe schema/queries with direct SQL escape hatches for `set_config`, atomic stock updates, and RLS migrations. |
+| Auth Tokens | Short-lived JWT (`15m`) + DB-hashed Refresh & Action Tokens | Stateless request verification paired with revocable refresh sessions and single-use SHA-256 verification/reset/invite tokens. |
+| Rate Limiting & Queue | Redis primary with in-memory fallback | Non-blocking startup resilience (API boots if Redis is down locally) while supporting multi-instance rate limits and future async workers in production. |
+| Frontend Architecture | React 19 + Vite + TanStack Query + RHF + Zod + Tailwind v4 | Fast SPA builds, declarative server-state caching, shared Zod validation logic, and centralized design tokens. |

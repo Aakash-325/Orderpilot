@@ -162,29 +162,27 @@ Each employee sees only the information permitted by their role. JewelleryWorld'
 | Security | Audit logs, idempotency, tenant isolation tests |
 | Future scaling | Optimize first; introduce dedicated resources when necessary |
 
-## 11. What should be built first?
+## 11. Implementation Roadmap & Documentation Suite
 
-The most important implementation milestone is establishing the security and data foundations before developing the complete dashboard.
+> [!NOTE]
+> This summary document has been audited against the codebase and consolidated into the authoritative engineering documentation under `docs/`. See [docs/REQUIREMENTS.md](./docs/REQUIREMENTS.md) for the complete, versioned requirements specification.
 
-- [ ]Create the tenant, user, and membership model.
-- [ ]Implement authentication and role-based permissions.
-- [ ]Create PostgreSQL tables with tenant-aware constraints.
-- [ ]Configure and test RLS policies.
-- [ ]Design the core order, order-item, payment, and inventory schemas.
-- [ ]Implement transactional order creation and inventory reservation.
-- [ ]Write automated cross-tenant isolation tests.
-- [ ]Build the business dashboard and platform-admin panel.
-- [ ]Add integrations, background jobs, billing, and reporting.
+### Authoritative Documentation
 
-The core idea: OrderPilot should be one centrally operated SaaS platform serving many businesses through separate workspaces. A shared backend and PostgreSQL database keep the system manageable, while tenant-aware authorization and database-enforced isolation protect each business's data. Start with a secure, modular MVP and scale individual components as real demand grows.
+- [Requirements Specification](./docs/REQUIREMENTS.md) — Consolidated P0/P1/P2 functional & non-functional requirements (`REQ-*`).
+- [Implementation Tracker](./docs/IMPLEMENTATION_TRACKER.md) — Verified codebase audit, requirement status matrix, and known defects.
+- [Implementation Plan](./docs/IMPLEMENTATION_PLAN.md) — Dependency-ordered roadmap from Phase 0 (stabilization) through Phase 8 (production launch).
+- [System Architecture](./docs/ARCHITECTURE.md) — Modular monolith, request lifecycle, multi-tenancy, and frontend architecture.
+- [Database Specification](./docs/DATABASE.md) — Implemented Drizzle/PostgreSQL schema, planned tables, ER diagram, and RLS policies.
+- [API Specification](./docs/API_SPECIFICATION.md) — Verified `/api/auth/*` & `/api/health` contracts plus planned `/api/v1/*` endpoints.
+- [Deployment Guide](./docs/DEPLOYMENT_GUIDE.md) — Environment configuration, build checks, RLS database roles, and production checklist.
 
-above is our business model , now that we have our frontend , backend and database setup is completed , we should implementing features ,&#x20;
+### High-Level Milestone Status (Audited)
 
-i think we should start with this&#x20;
+- [x] **Project foundation & initial auth core:** Express 5 + Drizzle + PostgreSQL + Redis setup, `/api/health`, registration, email verification, login, `/api/auth/me`, and backend password reset.
+- [ ] **Phase 0–1 stabilization & auth completion:** Fix frontend `tsconfig.app.json` build error & `.env.example` typo, add frontend password reset UI, `apiClient` auth interceptor, route guards, refresh tokens/logout, `helmet`, and Vitest + Supertest test harness.
+- [ ] **Phase 2 multi-tenant isolation & team management:** Replace `tenant_memberships` `UNIQUE(user_id)` with `UNIQUE(tenant_id, user_id)`, enforce server-side active membership & RBAC middleware, enable PostgreSQL RLS under a non-superuser role, add `tenant_invitations`, and verify with cross-tenant isolation tests.
+- [ ] **Phase 3–5 core OMS & live dashboard:** Implement `customers`, `products`, `product_variants`, movement-based `inventory`, transactional `orders`/`order_items`/`order_status_history`/`order_addresses`, `payments`, `shipments`, and the live Business Dashboard UI.
+- [ ] **Phase 6–8 integrations, admin & production launch:** Channel adapters & idempotent webhooks, reporting, returns/refunds, audited Platform Admin Panel, Playwright E2E QA, CI/CD, and production deployment.
 
-1. Create the tenant, user, and membership model.
-2. Implement authentication and role-based permissions.
-3. Create PostgreSQL tables with tenant-aware constraints.
-4. Configure and test RLS policies.
-
-lets discuss first
+The core principle remains unchanged: OrderPilot is one centrally operated SaaS platform serving many businesses through strictly isolated workspaces—backed by a modular monolith, PostgreSQL shared tables with `tenant_id`, application authorization, and database-enforced RLS.

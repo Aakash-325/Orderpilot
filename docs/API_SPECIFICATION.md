@@ -1,0 +1,221 @@
+# OrderPilot — REST API Specification
+
+**Base URL (Local Dev):** `http://localhost:5000`  
+**Auth Scheme:** `Authorization: Bearer <jwt_access_token>`
+
+> [!IMPORTANT]
+> **API Versioning & Envelope Status:**
+> Currently implemented endpoints live under `/api/health` and `/api/auth/*` and return flat JSON payloads (`{ message, ... }` or `{ message, errors }`).  
+> Per [REQUIREMENTS.md](./REQUIREMENTS.md) (`REQ-NFR-002`), new modules will mount under `/api/v1/*` with a standardized envelope (`{ success, message, data }` / `{ success, message, errors }`), while existing `/api/auth/*` routes keep backward compatibility during frontend migration.
+
+---
+
+## 1. Currently Implemented Endpoints (Verified)
+
+### 1.1 Root & Health
+
+| Method | Path | Auth | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/` | Public | Returns plain text `"Welcome to the OrderPilot API!"` |
+| `GET` | `/api/health` | Public | Executes `SELECT 1` against PostgreSQL. Returns `200` `{ status: "healthy", application: "OrderPilot API", timestamp }` or `503` `{ status: "unhealthy", ... }`. |
+
+---
+
+### 1.2 `POST /api/auth/register`
+Registers a new business tenant and its owner user in one atomic transaction, and dispatches a verification email.
+
+- **Rate Limit:** 20 requests / 15 min per IP.
+- **Request Body (JSON):**
+  ```json
+  {
+    "name": "Aarav Mehta",
+    "email": "aarav@fashionhub.in",
+    "password": "StrongPassword123!",
+    "businessName": "FashionHub"
+  }
+  ```
+- **Validation Rules (Zod `registerSchema`):**
+  - `name`: trimmed string, 2–100 chars
+  - `email`: trimmed, lowercased, valid email
+  - `password`: string, 8–72 chars
+  - `businessName`: trimmed string, 2–100 chars
+- **Responses:**
+  - `201 Created`:
+    ```json
+    {
+      "message": "Registration successful. Please check your email to verify your account.",
+      "requiresVerification": true,
+      "user": {
+        "id": "uuid",
+        "name": "Aarav Mehta",
+        "email": "aarav@fashionhub.in",
+        "accountType": "business_user",
+        "status": "pending_verification",
+        "emailVerifiedAt": null
+      },
+      "tenant": { "id": "uuid", "name": "FashionHub", "slug": "fashionhub" },
+      "membership": { "id": "uuid", "role": "owner", "status": "active" }
+    }
+    ```
+  - `400 Bad Request`: `{ "message": "Validation failed", "errors": { "<field>": ["..."] } }`
+  - `409 Conflict`: `{ "message": "An account with this email already exists" }` or `"Email or business name already exists"`
+  - `429 Too Many Requests`: `{ "message": "Too many authentication attempts, please try again later" }`
+
+---
+
+### 1.3 `POST /api/auth/login`
+Authenticates user credentials, enforces active status, resolves active tenant membership from PostgreSQL, and issues a JWT access token (`JWT_EXPIRES_IN`, default `15m`).
+
+- **Rate Limit:** 20 requests / 15 min per IP.
+- **Request Body:** `{ "email": "aarav@fashionhub.in", "password": "..." }`
+- **Responses:**
+  - `200 OK`:
+    ```json
+    {
+      "message": "Login successful",
+      "token": "<jwt>",
+      "user": { "id": "uuid", "name": "...", "email": "...", "accountType": "business_user", "status": "active", "emailVerifiedAt": "..." },
+      "tenant": { "id": "uuid", "name": "FashionHub", "slug": "fashionhub" },
+      "membership": { "id": "uuid", "role": "owner", "status": "active" }
+    }
+    ```
+  - `400 Bad Request`: Validation error
+  - `401 Unauthorized`: `{ "message": "Invalid email or password" }`
+  - `403 Forbidden`:
+    - `{ "message": "Account has been suspended. Please contact support." }`
+    - `{ "message": "Please verify your email address before logging in." }`
+    - `{ "message": "No active business workspace found for this user" }`
+  - `429 Too Many Requests`: Rate limit exceeded
+
+---
+
+### 1.4 `POST /api/auth/verify-email`
+Atomically claims an unused, unexpired `email_verification` token and activates the user.
+
+- **Rate Limit:** 20 requests / 15 min per IP.
+- **Request Body:** `{ "token": "<raw_token>" }`
+- **Responses:**
+  - `200 OK`: `{ "message": "Email verified successfully. You can now log in." }`
+  - `400 Bad Request`: Validation error or `{ "message": "Invalid or expired verification token" }`
+  - `403 Forbidden`: `{ "message": "Account has been suspended. Please contact support." }`
+
+---
+
+### 1.5 `POST /api/auth/resend-verification`
+Issues a new verification token (invalidating older unused ones) if the account is `pending_verification` and outside the cooldown window (`EMAIL_VERIFICATION_RESEND_COOLDOWN_SECONDS`, default `60s`).
+
+- **Rate Limit:** 5 requests / 15 min per IP.
+- **Request Body:** `{ "email": "aarav@fashionhub.in" }`
+- **Responses:**
+  - `200 OK` (always generic to prevent enumeration):
+    `{ "message": "If an unverified account exists for this email, a verification link has been sent." }`
+  - `400 Bad Request`: Invalid email format
+  - `429 Too Many Requests`: `{ "message": "Too many verification email requests, please try again later" }`
+
+---
+
+### 1.6 `POST /api/auth/forgot-password`
+Issues a `password_reset` token (TTL `PASSWORD_RESET_TTL_MINUTES`, default `30m`) for `active` users outside cooldown and sends a reset link to `${FRONTEND_URL}/reset-password?token=...`.
+
+- **Rate Limit:** 5 requests / 15 min per IP.
+- **Request Body:** `{ "email": "aarav@fashionhub.in" }`
+- **Responses:**
+  - `200 OK` (always generic to prevent enumeration):
+    `{ "message": "If an account exists for this email, a password reset link has been sent." }`
+  - `400 Bad Request`: Invalid email format
+  - `429 Too Many Requests`: `{ "message": "Too many password reset requests, please try again later" }`
+
+---
+
+### 1.7 `POST /api/auth/reset-password`
+Validates a `password_reset` token and updates the user's password hash (`bcrypt`, 12 rounds).
+
+- **Rate Limit:** 20 requests / 15 min per IP.
+- **Request Body:** `{ "token": "<raw_token>", "password": "<8-72 chars>" }`
+- **Responses:**
+  - `200 OK`: `{ "message": "Password reset successful. You can now log in." }`
+  - `400 Bad Request`: Validation error or `{ "message": "Invalid or expired reset token" }`
+  - `403 Forbidden`: Suspended or unverified account
+
+---
+
+### 1.8 `GET /api/auth/me`
+Returns the authenticated user, active tenant, and active membership verified against PostgreSQL.
+
+- **Auth:** Required (`Authorization: Bearer <jwt>`).
+- **Responses:**
+  - `200 OK`:
+    ```json
+    {
+      "user": { "id": "uuid", "name": "...", "email": "...", "accountType": "business_user", "status": "active", "emailVerifiedAt": "...", "createdAt": "..." },
+      "tenant": { "id": "uuid", "name": "FashionHub", "slug": "fashionhub" },
+      "membership": { "id": "uuid", "role": "owner", "status": "active" }
+    }
+    ```
+  - `401 Unauthorized`: Missing, invalid, or expired token
+  - `403 Forbidden`: User status is not `active`
+  - `404 Not Found`: `{ "message": "User not found" }`
+
+---
+
+## 2. Planned Endpoints (`/api/v1/...` — Pending Implementation)
+
+All planned endpoints follow the standard v1 envelope:
+- **Success:** `{ "success": true, "message": "...", "data": { ... }, "meta": { "page": 1, "limit": 20, "total": 100 } }`
+- **Error:** `{ "success": false, "message": "...", "errors": { "<field>": ["..."] } }`
+
+### 2.1 Auth Extensions (Phase 1)
+| Method | Endpoint | Access | Purpose |
+| --- | --- | --- | --- |
+| `POST` | `/api/v1/auth/refresh` | Public (Refresh token) | Rotate refresh token & issue new access JWT |
+| `POST` | `/api/v1/auth/logout` | Authenticated | Revoke current refresh token / session |
+
+### 2.2 Tenant & Team Management (Phase 2)
+| Method | Endpoint | Role / Permission | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/tenant` | Authenticated member | Get active tenant profile & settings |
+| `PATCH` | `/api/v1/tenant` | `owner` | Update business name, currency, timezone, settings |
+| `GET` | `/api/v1/tenant/members` | `owner`, `manager` | List tenant memberships & statuses |
+| `POST` | `/api/v1/tenant/invitations` | `owner`, `manager` | Send email invitation (`role`, `email`) |
+| `POST` | `/api/v1/tenant/invitations/accept` | Authenticated / Token | Accept invitation into target tenant |
+| `PATCH` | `/api/v1/tenant/members/:id` | `owner` | Change member role or suspend/activate |
+| `DELETE` | `/api/v1/tenant/members/:id` | `owner` | Remove member (cannot remove last active owner) |
+
+### 2.3 Customers, Products & Inventory (Phase 3)
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| `GET / POST` | `/api/v1/customers` | Paginated search/list & create customer |
+| `GET / PATCH / DELETE` | `/api/v1/customers/:id` | Details, update, archive customer |
+| `GET` | `/api/v1/customers/:id/orders` | Customer order history & lifetime spend |
+| `GET / POST` | `/api/v1/products` | List/filter catalog & create product |
+| `GET / PATCH / DELETE` | `/api/v1/products/:id` | Product details, update, archive |
+| `POST / PATCH` | `/api/v1/products/:id/variants` | Manage product variants |
+| `GET` | `/api/v1/inventory` | Stock levels (`on_hand`, `reserved`, `available`) |
+| `POST` | `/api/v1/inventory/adjustments` | Atomic stock adjustment + movement audit |
+| `GET` | `/api/v1/inventory/movements` | Immutable inventory movement ledger |
+
+### 2.4 Orders, Payments & Shipping (Phase 4–5)
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| `GET / POST` | `/api/v1/orders` | List/filter orders & create manual order (transactional) |
+| `GET / PATCH` | `/api/v1/orders/:id` | Full order details (items, addresses, payments, shipments) & notes update |
+| `POST` | `/api/v1/orders/:id/status` | Validated status transition + stock reserve/deduct |
+| `POST` | `/api/v1/orders/:id/cancel` | Cancel order & release reserved stock |
+| `GET` | `/api/v1/orders/:id/history` | Order status audit trail |
+| `GET / POST` | `/api/v1/orders/:id/payments` | List & record payments; sync `payment_status` |
+| `POST` | `/api/v1/payments/:id/refund` | Record/process refund |
+| `GET / POST` | `/api/v1/orders/:id/shipments` | List & create shipments |
+| `PATCH` | `/api/v1/shipments/:id` | Update carrier, tracking, or delivery status |
+
+### 2.5 Channels, Webhooks, Reports & Platform Admin (Phase 6–7)
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| `GET / POST` | `/api/v1/channels` | List & configure sales channels |
+| `POST` | `/api/v1/channels/:id/connect` | Connect channel / store encrypted credentials |
+| `POST` | `/api/v1/channels/:id/disconnect` | Disconnect channel |
+| `POST` | `/api/v1/webhooks/:provider` | Public signature-verified webhook ingestion |
+| `GET` | `/api/v1/reports/overview` | Business dashboard KPIs & low-stock alerts |
+| `GET` | `/api/v1/reports/sales` | Revenue & channel breakdown (JSON / CSV) |
+| `GET / PATCH` | `/api/v1/admin/tenants` | Platform Admin: list/inspect/suspend/activate tenants |
+| `GET` | `/api/v1/admin/webhooks` | Platform Admin: inspect failed integration events |
+| `GET` | `/api/v1/admin/audit-logs` | Platform Admin: inspect privileged admin actions |
