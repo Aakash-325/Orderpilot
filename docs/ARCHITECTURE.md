@@ -70,7 +70,8 @@ backend/src/
 │   └── email.service.ts   # sendEmail, sendVerificationEmail, resetPasswordEmail
 ├── utils/
 │   └── token.ts           # generateOpaqueToken, hashToken (SHA-256)
-└── server.ts              # Express app, /api/health, 404/error handlers, graceful shutdown
+├── app.ts                 # Express app factory (helmet, trust proxy, CORS, logger, /api/health, routes, 404/error handlers)
+└── server.ts              # Process boot: PostgreSQL & Redis connect, app.listen(), graceful shutdown
 ```
 
 **Target Modular Monolith Layout (Phase 1+ Refactor):**
@@ -140,11 +141,12 @@ HTTP Request
   │
   ├─► authenticateToken: Verifies Bearer JWT signature & expiry -> attaches req.auth
   │
-  ├─► resolveTenantContext: Queries/validates active user, active tenant_membership, and tenant
+  ├─► resolveTenantContext: Queries/validates active user, active tenant_membership,
+  │                        tenant, and resolves role_id -> role_permissions server-side
   │                        (never trusts client-supplied tenantId or role headers/body)
   │
-  ├─► requirePermission / requireRole: Enforces RBAC (owner / manager / employee)
-  │                                    or requirePlatformAdmin for /admin/*
+  ├─► requirePermission("orders.create"): Checks resolved role permissions (403 if missing)
+  │                                       or requirePlatformAdmin for /admin/*
   │
   ├─► validateRequest (Zod): Validates body, query, and route params (400 on error)
   │
@@ -163,10 +165,10 @@ HTTP Request
 
 OrderPilot uses **defense-in-depth** across three layers:
 
-1. **Identity & Membership Resolution (Application Layer)**
+1. **Identity, Membership & RBAC Resolution (Application Layer)**
    - Users authenticate via email/password (`bcrypt` 12 rounds) and receive a short-lived JWT (`userId`, `email`, `tenantId`, `role`).
-   - Protected routes must verify that the user (`status = 'active'`) holds an active `tenant_memberships` record (`status = 'active'`) for `tenantId`.
-   - Client-supplied `tenant_id` fields in request bodies, query strings, or headers are ignored or rejected.
+   - Protected routes verify that the user (`status = 'active'`) holds an active `tenant_memberships` record (`status = 'active'`) for `tenantId` (one user belongs to one business), resolve `tenant_memberships.role_id` -> `roles` -> `role_permissions` -> `permissions`, and enforce `requirePermission("...")` before accessing tenant data.
+   - Client-supplied `tenant_id` fields or role names in request bodies, query strings, or headers are ignored or rejected.
 
 2. **Query Scoping & Composite Constraints (ORM & Schema Layer)**
    - All tenant-owned queries explicitly filter by `eq(table.tenantId, ctx.tenantId)`.
@@ -203,11 +205,12 @@ All order sources—manual dashboard orders, WhatsApp, Instagram, website storef
 - External HTTP calls never execute inside open PostgreSQL transactions.
 - `channel_credentials` are encrypted using AES-256-GCM before persistence and decrypted only inside server-side integration adapters.
 
-### 5.2 Independent Order Status Dimensions
-Orders track three decoupled axes to avoid ambiguous state combinations:
-- `order_status`: `NEW` -> `CONFIRMED` -> `PROCESSING` -> `PACKED` -> `SHIPPED` -> `DELIVERED` (plus `CANCELLED`, `RETURN_REQUESTED`, `RETURNED`, `REFUNDED`).
-- `payment_status`: `UNPAID` | `PARTIAL` | `PAID` | `REFUNDED`.
-- `fulfillment_status`: `NOT_FULFILLED` | `PARTIAL` | `FULFILLED` | `RETURNED`.
+### 5.2 Independent Order, Payment & Fulfillment State Machines
+Orders track three decoupled status axes in PostgreSQL, each governed by its own backend transition service (no generic workflow engine) and append-only audit history (`order_status_history`, `payment_status_history`, `fulfillment_status_history`):
+- `order_status`: `pending` -> `confirmed` -> `processing` -> `completed` (plus `cancelled` from `pending` / `confirmed`, and `processing` only if business rules allow).
+- `payment_status` *(reconciled from succeeded payment and refund records)*: `unpaid` -> `partially_paid` -> `paid` -> `partially_refunded` -> `refunded`. Individual payment attempt statuses (`pending | succeeded | failed`) remain separate from order-level `payment_status`.
+- `fulfillment_status`: `unfulfilled` -> `partially_fulfilled` -> `fulfilled` (detailed carrier tracking events stay on `shipments`).
+- Every transition runs inside a database transaction with row locking/conditional updates, and external integrations/jobs must call these same transition services.
 
 ---
 
@@ -218,6 +221,7 @@ Orders track three decoupled axes to avoid ambiguous state combinations:
 | Backend Structure | Modular monolith (`Express 5` + `TypeScript`) | Single deployment unit with clear module boundaries; avoids microservice network/ops overhead at MVP scale. |
 | Multi-Tenancy | Shared DB + Shared Tables + `tenant_id` + RLS | Lowest operational cost and simplest migrations while preserving strict DB-enforced tenant isolation. |
 | ORM & SQL Control | Drizzle ORM over `postgres-js` | Type-safe schema/queries with direct SQL escape hatches for `set_config`, atomic stock updates, and RLS migrations. |
-| Auth Tokens | Short-lived JWT (`15m`) + DB-hashed Refresh & Action Tokens | Stateless request verification paired with revocable refresh sessions and single-use SHA-256 verification/reset/invite tokens. |
+| Auth Tokens | Short-lived JWT (`15m`) + DB-hashed Action Tokens | Stateless request verification paired with single-use SHA-256 verification/reset/invite tokens (refresh-token rotation kept as a separate future track). |
+| Authorization | Database-backed RBAC (`roles`, `permissions`, `role_permissions`) | Centralized permission codes (`requirePermission("...")`) mapped to three seeded system roles (`owner`, `manager`, `employee`); no scattered role-name `if` checks. |
 | Rate Limiting & Queue | Redis primary with in-memory fallback | Non-blocking startup resilience (API boots if Redis is down locally) while supporting multi-instance rate limits and future async workers in production. |
 | Frontend Architecture | React 19 + Vite + TanStack Query + RHF + Zod + Tailwind v4 | Fast SPA builds, declarative server-state caching, shared Zod validation logic, and centralized design tokens. |

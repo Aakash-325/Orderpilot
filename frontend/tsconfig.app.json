@@ -30,11 +30,7 @@
     // This can improve compilation speed.
     "skipLibCheck": true,
 
-    // Sets the base directory for resolving non-relative module imports.
-    // Here, "." refers to the directory containing this tsconfig file.
-    "baseUrl": ".",
-
-    // Defines custom import path aliases.
+    // Defines custom import path aliases relative to this tsconfig directory.
     // Allows imports such as "@/components/Button" instead of
     // relative paths such as "../../components/Button".
     "paths": {

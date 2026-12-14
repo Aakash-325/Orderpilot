@@ -35,6 +35,7 @@ Validated strictly at boot by Zod in [config.ts](../backend/src/config/config.ts
 | `EMAIL_VERIFICATION_TTL_HOURS` | No | `24` | Positive number |
 | `EMAIL_VERIFICATION_RESEND_COOLDOWN_SECONDS` | No | `60` | Non-negative integer |
 | `PASSWORD_RESET_TTL_MINUTES` | No | `30` | Positive number |
+| `PASSWORD_RESET_COOLDOWN_SECONDS` | No | `60` | Non-negative integer |
 
 *(Planned Phase 6+: `CHANNEL_ENCRYPTION_KEY` — 32-byte hex/base64 master key for AES-256-GCM channel credential encryption.)*
 
@@ -42,7 +43,7 @@ Validated strictly at boot by Zod in [config.ts](../backend/src/config/config.ts
 
 | Variable | Required | Default | Notes |
 | --- | --- | --- | --- |
-| `VITE_API_URL` | Yes | `http://localhost:5000` | **Note:** Current `frontend/.env.example` has a typo `http://localhost5000` (missing `:`). Ensure `http://localhost:5000` in `.env` until Phase 0.2 fixes the template. |
+| `VITE_API_URL` | Yes | `http://localhost:5000` | Backend API base URL (`frontend/.env.example` fixed in Phase 0.2) |
 
 ---
 
@@ -79,9 +80,9 @@ npm run dev            # Starts Vite dev server on http://localhost:5173
 | --- | --- | --- |
 | Backend Typecheck | `cd backend && npm run typecheck` | Passing (`tsc --noEmit`) |
 | Backend Build | `cd backend && npm run build` | Passing (`dist/server.js`) |
-| Backend Tests | `cd backend && npm test` | Currently aliases `npm run typecheck` (Vitest/Supertest pending Phase 1.1) |
+| Backend Tests | `cd backend && npm test` | Currently aliases `npm run typecheck` (Vitest harness added in Phase 0.8; Supertest integration suites in Phase 1.1) |
 | Frontend Lint | `cd frontend && npm run lint` | Passing (`eslint .`) |
-| Frontend Build | `cd frontend && npm run build` | **Currently fails** on `tsconfig.app.json` (`TS5101: baseUrl deprecated` under TypeScript 6.0 — fix in Phase 0.1) |
+| Frontend Build | `cd frontend && npm run build` | Passing (`tsc -b && vite build`) |
 
 ---
 
@@ -103,7 +104,7 @@ npm run dev            # Starts Vite dev server on http://localhost:5173
 
 ## 6. Production Go-Live Checklist
 
-- [ ] Phase 0–2 security prerequisites completed (`helmet`, `trust proxy`, `refresh_tokens`, `UNIQUE (tenant_id, user_id)`, RLS enabled under non-superuser DB role, cross-tenant isolation tests passing).
+- [ ] Phase 0–2 security prerequisites completed (`helmet`, `trust proxy`, database-backed RBAC + `requirePermission`, idempotent role/permission seed, RLS enabled under non-superuser DB role, RBAC & cross-tenant isolation tests passing).
 - [ ] Frontend `npm run build` succeeds cleanly with `VITE_API_URL` pointing to production HTTPS API origin.
 - [ ] `NODE_ENV=production`, strong `JWT_SECRET` (32+ random bytes), production `CORS_ORIGIN` & `FRONTEND_URL`, and verified Brevo SMTP credentials configured in secrets manager.
 - [ ] Automated database backups enabled and **at least one test restore verified**.

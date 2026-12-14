@@ -164,22 +164,22 @@ All planned endpoints follow the standard v1 envelope:
 - **Success:** `{ "success": true, "message": "...", "data": { ... }, "meta": { "page": 1, "limit": 20, "total": 100 } }`
 - **Error:** `{ "success": false, "message": "...", "errors": { "<field>": ["..."] } }`
 
-### 2.1 Auth Extensions (Phase 1)
+### 2.1 Auth Extensions (Separate Future Track)
 | Method | Endpoint | Access | Purpose |
 | --- | --- | --- | --- |
-| `POST` | `/api/v1/auth/refresh` | Public (Refresh token) | Rotate refresh token & issue new access JWT |
-| `POST` | `/api/v1/auth/logout` | Authenticated | Revoke current refresh token / session |
+| `POST` | `/api/v1/auth/refresh` | Public (Refresh token) | Rotate refresh token & issue new access JWT *(Deferred per Plan Update §3)* |
+| `POST` | `/api/v1/auth/logout` | Authenticated | Revoke current refresh token / session *(Deferred per Plan Update §3)* |
 
-### 2.2 Tenant & Team Management (Phase 2)
-| Method | Endpoint | Role / Permission | Purpose |
+### 2.2 Tenant & Team Management (Phase 2 — Protected by `requirePermission`)
+| Method | Endpoint | Required Permission | Purpose |
 | --- | --- | --- | --- |
 | `GET` | `/api/v1/tenant` | Authenticated member | Get active tenant profile & settings |
-| `PATCH` | `/api/v1/tenant` | `owner` | Update business name, currency, timezone, settings |
-| `GET` | `/api/v1/tenant/members` | `owner`, `manager` | List tenant memberships & statuses |
-| `POST` | `/api/v1/tenant/invitations` | `owner`, `manager` | Send email invitation (`role`, `email`) |
-| `POST` | `/api/v1/tenant/invitations/accept` | Authenticated / Token | Accept invitation into target tenant |
-| `PATCH` | `/api/v1/tenant/members/:id` | `owner` | Change member role or suspend/activate |
-| `DELETE` | `/api/v1/tenant/members/:id` | `owner` | Remove member (cannot remove last active owner) |
+| `PATCH` | `/api/v1/tenant` | `settings.manage` | Update business name, currency, timezone, settings |
+| `GET` | `/api/v1/tenant/members` | `employees.view` | List tenant memberships & assigned `role` |
+| `POST` | `/api/v1/tenant/invitations` | `employees.manage` | Send email invitation (`roleCode` -> `role_id`, `email`) |
+| `POST` | `/api/v1/tenant/invitations/accept` | Authenticated / Token | Accept invitation into target tenant with invited `role_id` |
+| `PATCH` | `/api/v1/tenant/members/:id` | `employees.manage` | Change member `role_id` or suspend/activate |
+| `DELETE` | `/api/v1/tenant/members/:id` | `employees.manage` | Remove member (cannot remove last active `owner`) |
 
 ### 2.3 Customers, Products & Inventory (Phase 3)
 | Method | Endpoint | Purpose |
@@ -194,18 +194,18 @@ All planned endpoints follow the standard v1 envelope:
 | `POST` | `/api/v1/inventory/adjustments` | Atomic stock adjustment + movement audit |
 | `GET` | `/api/v1/inventory/movements` | Immutable inventory movement ledger |
 
-### 2.4 Orders, Payments & Shipping (Phase 4–5)
+### 2.4 Orders, Payments & Fulfillment State Machines (Phase 4–5)
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
-| `GET / POST` | `/api/v1/orders` | List/filter orders & create manual order (transactional) |
-| `GET / PATCH` | `/api/v1/orders/:id` | Full order details (items, addresses, payments, shipments) & notes update |
-| `POST` | `/api/v1/orders/:id/status` | Validated status transition + stock reserve/deduct |
-| `POST` | `/api/v1/orders/:id/cancel` | Cancel order & release reserved stock |
-| `GET` | `/api/v1/orders/:id/history` | Order status audit trail |
-| `GET / POST` | `/api/v1/orders/:id/payments` | List & record payments; sync `payment_status` |
-| `POST` | `/api/v1/payments/:id/refund` | Record/process refund |
-| `GET / POST` | `/api/v1/orders/:id/shipments` | List & create shipments |
-| `PATCH` | `/api/v1/shipments/:id` | Update carrier, tracking, or delivery status |
+| `GET / POST` | `/api/v1/orders` | List/filter orders & create manual order (transactional, `order_status = pending`, `payment_status = unpaid`, `fulfillment_status = unfulfilled`) |
+| `GET / PATCH` | `/api/v1/orders/:id` | Full order details (items, addresses, payments, refunds, shipments) & non-status updates |
+| `POST` | `/api/v1/orders/:id/status` | Validated **Order State Machine** transition (`pending -> confirmed \| cancelled`, `confirmed -> processing \| cancelled`, `processing -> completed \| cancelled*`) + `order_status_history` |
+| `POST` | `/api/v1/orders/:id/cancel` | Cancel order after validating payment/fulfillment state (never auto-refunds) |
+| `GET` | `/api/v1/orders/:id/history` | Combined/per-lifecycle audit trail (`order`, `payment`, `fulfillment`) |
+| `GET / POST` | `/api/v1/orders/:id/payments` | Record payment attempt (`pending \| succeeded \| failed`) & reconcile order `payment_status` via **Payment State Machine** + `payment_status_history` |
+| `POST` | `/api/v1/orders/:id/refunds` | Record refund (`pending \| succeeded \| failed`) & reconcile order `payment_status` (`partially_refunded \| refunded`) |
+| `GET / POST` | `/api/v1/orders/:id/fulfillments` | Fulfill items/quantities & transition `fulfillment_status` (`unfulfilled -> partially_fulfilled \| fulfilled`) via **Fulfillment State Machine** + `fulfillment_status_history` |
+| `GET / POST / PATCH` | `/api/v1/orders/:id/shipments` / `/api/v1/shipments/:id` | Create & update carrier tracking (`shipped`, `in_transit`, `delivered`) |
 
 ### 2.5 Channels, Webhooks, Reports & Platform Admin (Phase 6–7)
 | Method | Endpoint | Purpose |

@@ -36,24 +36,22 @@ Stores individual human accounts across the platform.
 | `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 | `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 
-### 1.3 `tenant_memberships`
-Links users to tenant workspaces with a role.
+### 1.3 `tenant_memberships` *(Being Updated for RBAC in Phase 0.5)*
+Links a user to their business workspace (`tenants`). **Project Decision:** One user belongs to one business (`user_id` remains `UNIQUE`).
 
+**Current Columns (`schema.ts`):**
 | Column | PostgreSQL Type | Constraints / Default | Notes |
 | --- | --- | --- | --- |
 | `id` | `uuid` | `PRIMARY KEY DEFAULT gen_random_uuid()` | |
-| `user_id` | `uuid` | `NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE` | **KNOWN DEFECT**: Global `UNIQUE` prevents multi-tenant membership |
+| `user_id` | `uuid` | `NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE` | Enforces 1 user = 1 business |
 | `tenant_id` | `uuid` | `NOT NULL REFERENCES tenants(id) ON DELETE CASCADE` | Indexed (`tenant_memberships_tenant_id_idx`) |
-| `role` | `text` | `NOT NULL DEFAULT 'owner'` | `'owner' \| 'manager' \| 'employee'` |
+| `role` | `text` | `NOT NULL DEFAULT 'owner'` | **Phase 0.5 Update:** Replaced by `role_id` FK -> `roles.id` |
 | `status` | `text` | `NOT NULL DEFAULT 'active'` | `'active' \| 'invited' \| 'suspended'` |
 | `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 | `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 
-> [!WARNING]
-> **Schema Remediation Required (Phase 2.1):** `0001_neat_old_lace.sql` created `CREATE UNIQUE INDEX "tenant_memberships_user_id_unique" ON "tenant_memberships" ("user_id")`. This must be replaced with `UNIQUE (tenant_id, user_id)` so a user can belong to multiple workspaces or accept invitations to another tenant.
-
 ### 1.4 `auth_tokens`
-Consolidated single-use opaque token store for email verification and password reset (instead of separate `email_verification_tokens` / `password_reset_tokens` tables).
+Consolidated single-use opaque token store for email verification and password reset.
 
 | Column | PostgreSQL Type | Constraints / Default | Notes |
 | --- | --- | --- | --- |
@@ -72,45 +70,98 @@ Consolidated single-use opaque token store for email verification and password r
 
 ---
 
-## 2. Planned Target Schema (Pending Implementation)
+## 2. Phase 0 RBAC Schema Update (`roles`, `permissions`, `role_permissions`)
 
-### 2.1 Auth, Team & Tenant Extensions (Phase 1–2)
-- **`tenants` additions**: `status TEXT NOT NULL DEFAULT 'active'` (`active | suspended`), `currency TEXT NOT NULL DEFAULT 'INR'`, `timezone TEXT NOT NULL DEFAULT 'Asia/Kolkata'`, `settings JSONB NOT NULL DEFAULT '{}'`.
-- **`refresh_tokens`**: `id`, `user_id` FK -> `users(id)`, `tenant_id` FK -> `tenants(id)`, `token_hash` UNIQUE, `expires_at`, `revoked_at`, `created_at`.
-- **`tenant_invitations`**: `id`, `tenant_id` FK -> `tenants(id)`, `email`, `role`, `token_hash` UNIQUE, `invited_by` FK -> `users(id)`, `expires_at`, `accepted_at`, `revoked_at`, `created_at`. Index `(tenant_id, email)`.
+Per [OrderPilot_RBAC_State_Machine_Plan_Update.md](./OrderPilot_RBAC_State_Machine_Plan_Update.md) §1, replace the plain-text `tenant_memberships.role` column with normalized, system-seeded RBAC tables (no tenant-specific custom roles in MVP):
 
-### 2.2 Customers, Products & Inventory (Phase 3)
-- **`customers`**: `id`, `tenant_id`, `name`, `phone`, `email`, `notes`, `status` (`active | archived`), `created_at`, `updated_at`. Indexes: `(tenant_id, phone)`, `(tenant_id, email)`. Composite unique `(tenant_id, id)` for tenant-safe FKs.
-- **`products`**: `id`, `tenant_id`, `name`, `description`, `sku`, `price NUMERIC(12,2)`, `cost_price NUMERIC(12,2)`, `status` (`active | archived`), `created_at`, `updated_at`. `UNIQUE (tenant_id, sku)`, `UNIQUE (tenant_id, id)`.
-- **`product_variants`**: `id`, `tenant_id`, `product_id`, `name`, `sku`, `price NUMERIC(12,2)`, `attributes JSONB`, `created_at`, `updated_at`. Composite FK `(tenant_id, product_id) -> products(tenant_id, id)`. `UNIQUE (tenant_id, sku)`.
-- **`inventory`**: `id`, `tenant_id`, `product_id`, `variant_id NULL`, `location_id NULL`, `on_hand INTEGER NOT NULL DEFAULT 0`, `reserved INTEGER NOT NULL DEFAULT 0`, `low_stock_threshold INTEGER NOT NULL DEFAULT 5`, `updated_at`. `CHECK (on_hand >= 0 AND reserved >= 0 AND reserved <= on_hand)`. Unique partial/coalesced index on `(tenant_id, product_id, COALESCE(variant_id, ...))`.
-- **`inventory_movements`**: `id`, `tenant_id`, `product_id`, `variant_id NULL`, `movement_type` (`in | out | adjustment | reservation | release`), `quantity INTEGER NOT NULL`, `reference_type` (`order | purchase | adjustment | return`), `reference_id UUID`, `note TEXT`, `created_by` FK -> `users(id)`, `created_at`.
+### 2.1 `roles`
+| Column | PostgreSQL Type | Constraints / Default | Notes |
+| --- | --- | --- | --- |
+| `id` | `uuid` | `PRIMARY KEY DEFAULT gen_random_uuid()` | |
+| `code` | `text` | `NOT NULL UNIQUE` | Stable code: `'owner'`, `'manager'`, `'employee'` |
+| `name` | `text` | `NOT NULL` | Display name (`Owner`, `Manager`, `Employee`) |
+| `description` | `text` | `NOT NULL DEFAULT ''` | Short role summary |
+| `is_system` | `boolean` | `NOT NULL DEFAULT true` | Identifies predefined system roles |
+| `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
+| `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 
-### 2.3 Orders, Payments & Shipping (Phase 4–5)
-- **`orders`**: `id`, `tenant_id`, `customer_id`, `order_number`, `source_channel_id NULL`, `order_status`, `payment_status`, `fulfillment_status`, `subtotal NUMERIC(12,2)`, `discount_amount NUMERIC(12,2)`, `shipping_amount NUMERIC(12,2)`, `tax_amount NUMERIC(12,2)`, `total_amount NUMERIC(12,2)`, `currency`, `notes`, `created_by`, `created_at`, `updated_at`. `UNIQUE (tenant_id, order_number)`. Composite FK `(tenant_id, customer_id) -> customers(tenant_id, id)`.
-- **`order_items`**: `id`, `tenant_id`, `order_id`, `product_id NULL`, `variant_id NULL`, `product_name`, `sku`, `quantity INTEGER`, `unit_price NUMERIC(12,2)`, `discount_amount NUMERIC(12,2)`, `total_amount NUMERIC(12,2)`. *(Snapshots protect historical orders if products are edited/archived.)*
-- **`order_status_history`**: `id`, `tenant_id`, `order_id`, `previous_status`, `new_status`, `changed_by`, `note`, `created_at`.
-- **`order_addresses`**: `id`, `tenant_id`, `order_id`, `address_type` (`shipping | billing`), `name`, `phone`, `address_line_1`, `address_line_2`, `city`, `state`, `postal_code`, `country`, `created_at`.
-- **`payments`**: `id`, `tenant_id`, `order_id`, `amount NUMERIC(12,2)`, `method` (`cash | upi | card | bank`), `status` (`pending | paid | failed | refunded`), `transaction_reference`, `paid_at`, `created_at`.
-- **`shipments`**: `id`, `tenant_id`, `order_id`, `carrier`, `tracking_number`, `shipment_status` (`pending | packed | shipped | in_transit | delivered | failed`), `shipped_at`, `delivered_at`, `created_at`.
+### 2.2 `permissions`
+| Column | PostgreSQL Type | Constraints / Default | Notes |
+| --- | --- | --- | --- |
+| `id` | `uuid` | `PRIMARY KEY DEFAULT gen_random_uuid()` | |
+| `code` | `text` | `NOT NULL UNIQUE` | Stable action code, e.g. `orders.create` |
+| `name` | `text` | `NOT NULL` | Human-readable permission name |
+| `description` | `text` | `NOT NULL DEFAULT ''` | What the permission allows |
+| `module` | `text` | `NOT NULL` | Grouping: `orders`, `products`, `customers`, `inventory`, `employees`, `payments`, `shipments`, `channels`, `reports`, `settings` |
+| `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 
-### 2.4 Channels, Auditing, Returns & Admin (Phase 6–7)
-- **`sales_channels`**: `id`, `tenant_id`, `channel_type` (`whatsapp | instagram | website | manual | marketplace`), `name`, `external_account_id`, `status` (`connected | disconnected | pending`), `settings JSONB`, `created_at`, `updated_at`.
-- **`channel_credentials`**: `id`, `tenant_id`, `channel_id`, `credential_type`, `encrypted_value`, `expires_at`, `created_at`.
-- **`external_order_mappings`**: `id`, `tenant_id`, `channel_id`, `order_id`, `external_order_id`, `created_at`. `UNIQUE (channel_id, external_order_id)`.
-- **`webhook_events`**: `id`, `tenant_id NULL`, `channel_id NULL`, `external_event_id`, `event_type`, `payload JSONB`, `status` (`pending | processed | failed`), `error_message TEXT`, `attempts INTEGER DEFAULT 0`, `received_at`, `processed_at`.
-- **Supporting P1/P2 tables**: `activity_logs`, `notifications`, `returns`, `return_items`, `refunds`, `subscriptions`, `invoices`.
+### 2.3 `role_permissions`
+| Column | PostgreSQL Type | Constraints / Default | Notes |
+| --- | --- | --- | --- |
+| `role_id` | `uuid` | `NOT NULL REFERENCES roles(id) ON DELETE CASCADE` | |
+| `permission_id` | `uuid` | `NOT NULL REFERENCES permissions(id) ON DELETE CASCADE` | |
+| **Constraint** | `PRIMARY KEY (role_id, permission_id)` | Prevents duplicate role-permission assignments | Indexed on `permission_id` |
+
+### 2.4 `tenant_memberships` Update (Phase 0.5)
+- Add `role_id UUID NOT NULL REFERENCES roles(id) ON DELETE RESTRICT` (backfilled from existing `role` text values `'owner' | 'manager' | 'employee'` during migration).
+- Drop plain-text `role` column after backfill.
+- Required for all active memberships; registration assigns seeded `'owner'` `role_id`, and invitations assign the invited permitted `role_id`.
 
 ---
 
-## 3. Core Entity-Relationship Diagram
+## 3. Planned Target Schema (Phases 2–7)
+
+### 3.1 Tenant & Invitations (Phase 2)
+- **`tenants` additions**: `status TEXT NOT NULL DEFAULT 'active'` (`active | suspended`), `currency TEXT NOT NULL DEFAULT 'INR'`, `timezone TEXT NOT NULL DEFAULT 'Asia/Kolkata'`, `settings JSONB NOT NULL DEFAULT '{}'`.
+- **`tenant_invitations`**: `id`, `tenant_id` FK -> `tenants(id)`, `email`, `role_id` FK -> `roles(id)`, `token_hash` UNIQUE, `invited_by` FK -> `users(id)`, `expires_at`, `accepted_at`, `revoked_at`, `created_at`. Index `(tenant_id, email)`.
+
+### 3.2 Customers, Products & Inventory (Phase 3)
+- **`customers`**: `id`, `tenant_id`, `name`, `phone`, `email`, `notes`, `status` (`active | archived`), `created_at`, `updated_at`. Indexes: `(tenant_id, phone)`, `(tenant_id, email)`. Composite unique `(tenant_id, id)` for tenant-safe FKs.
+- **`products`**: `id`, `tenant_id`, `name`, `description`, `sku`, `price NUMERIC(12,2)`, `cost_price NUMERIC(12,2)`, `status` (`active | archived`), `created_at`, `updated_at`. `UNIQUE (tenant_id, sku)`, `UNIQUE (tenant_id, id)`.
+- **`product_variants`**: `id`, `tenant_id`, `product_id`, `name`, `sku`, `price NUMERIC(12,2)`, `attributes JSONB`, `created_at`, `updated_at`. Composite FK `(tenant_id, product_id) -> products(tenant_id, id)`. `UNIQUE (tenant_id, sku)`.
+- **`inventory`**: `id`, `tenant_id`, `product_id`, `variant_id NULL`, `quantity INTEGER NOT NULL DEFAULT 0`, `low_stock_threshold INTEGER NOT NULL DEFAULT 5`, `updated_at`. `CHECK (quantity >= 0)`.
+- **`inventory_movements`**: `id`, `tenant_id`, `product_id`, `variant_id NULL`, `movement_type` (`in | out | adjustment | reservation | release`), `quantity INTEGER NOT NULL`, `reference_type` (`order | purchase | adjustment | return`), `reference_id UUID`, `note TEXT`, `created_by` FK -> `users(id)`, `created_at`.
+
+### 3.3 Orders, Payments, Fulfillment & State History (Phase 4–5)
+- **`orders`**:
+  - Identity & links: `id`, `tenant_id`, `customer_id`, `order_number`, `source_channel_id NULL`
+  - **Three independent lifecycle status columns:**
+    - `order_status TEXT NOT NULL DEFAULT 'pending'` (`pending | confirmed | processing | completed | cancelled`)
+    - `payment_status TEXT NOT NULL DEFAULT 'unpaid'` (`unpaid | partially_paid | paid | partially_refunded | refunded`)
+    - `fulfillment_status TEXT NOT NULL DEFAULT 'unfulfilled'` (`unfulfilled | partially_fulfilled | fulfilled`)
+  - Monetary & meta columns: `subtotal NUMERIC(12,2)`, `discount_amount NUMERIC(12,2)`, `shipping_amount NUMERIC(12,2)`, `tax_amount NUMERIC(12,2)`, `total_amount NUMERIC(12,2)`, `currency`, `notes`, `created_by`, `created_at`, `updated_at`.
+  - Constraints: `UNIQUE (tenant_id, order_number)`, composite FK `(tenant_id, customer_id) -> customers(tenant_id, id)`.
+- **`order_items`**: `id`, `tenant_id`, `order_id`, `product_id NULL`, `variant_id NULL`, `product_name`, `sku`, `quantity INTEGER`, `fulfilled_quantity INTEGER NOT NULL DEFAULT 0`, `unit_price NUMERIC(12,2)`, `discount_amount NUMERIC(12,2)`, `total_amount NUMERIC(12,2)`. *(Snapshots protect historical orders.)*
+- **`order_addresses`**: `id`, `tenant_id`, `order_id`, `address_type` (`shipping | billing`), `name`, `phone`, `address_line_1`, `address_line_2`, `city`, `state`, `postal_code`, `country`, `created_at`.
+- **`payments`**: `id`, `tenant_id`, `order_id`, `amount NUMERIC(12,2)`, `method` (`cash | upi | card | bank`), `attempt_status` (`pending | succeeded | failed`), `transaction_reference`, `paid_at`, `created_by`, `created_at`. *(Attempt status kept distinct from order-level `payment_status`.)*
+- **`refunds`**: `id`, `tenant_id`, `order_id`, `payment_id NULL`, `amount NUMERIC(12,2)`, `status` (`pending | succeeded | failed`), `reason`, `refunded_at`, `created_by`, `created_at`.
+- **`shipments`**: `id`, `tenant_id`, `order_id`, `carrier`, `tracking_number`, `shipment_status` (`pending | packed | shipped | in_transit | delivered | failed`), `items JSONB` (or `shipment_items`), `shipped_at`, `delivered_at`, `created_at`.
+- **Append-Only State History Tables (All Three Lifecycles):**
+  - **`order_status_history`**: `id`, `tenant_id`, `order_id`, `previous_status`, `new_status`, `actor_type` (`user | system | integration`), `changed_by UUID NULL`, `reason TEXT`, `metadata JSONB`, `created_at`.
+  - **`payment_status_history`**: `id`, `tenant_id`, `order_id`, `payment_id NULL`, `refund_id NULL`, `previous_status`, `new_status`, `actor_type`, `changed_by UUID NULL`, `reason TEXT`, `metadata JSONB`, `created_at`.
+  - **`fulfillment_status_history`**: `id`, `tenant_id`, `order_id`, `shipment_id NULL`, `previous_status`, `new_status`, `actor_type`, `changed_by UUID NULL`, `reason TEXT`, `metadata JSONB`, `created_at`.
+
+### 3.4 Channels, Auditing & Admin (Phase 6–7)
+- **`sales_channels`**: `id`, `tenant_id`, `channel_type`, `name`, `external_account_id`, `status`, `settings JSONB`, `created_at`, `updated_at`.
+- **`channel_credentials`**: `id`, `tenant_id`, `channel_id`, `credential_type`, `encrypted_value`, `expires_at`, `created_at`.
+- **`external_order_mappings`**: `id`, `tenant_id`, `channel_id`, `order_id`, `external_order_id`, `created_at`. `UNIQUE (channel_id, external_order_id)`.
+- **`webhook_events`**: `id`, `tenant_id NULL`, `channel_id NULL`, `external_event_id`, `event_type`, `payload JSONB`, `status`, `error_message TEXT`, `attempts INTEGER DEFAULT 0`, `received_at`, `processed_at`.
+- **Supporting tables**: `activity_logs`, `notifications`, `returns`, `return_items`, `subscriptions`, `invoices`.
+
+---
+
+## 4. Core Entity-Relationship Diagram
 
 ```mermaid
 erDiagram
     TENANTS ||--o{ TENANT_MEMBERSHIPS : has
-    USERS ||--o{ TENANT_MEMBERSHIPS : holds
+    USERS ||--|| TENANT_MEMBERSHIPS : holds_one
+    ROLES ||--o{ TENANT_MEMBERSHIPS : assigns
+    ROLES ||--o{ ROLE_PERMISSIONS : maps
+    PERMISSIONS ||--o{ ROLE_PERMISSIONS : maps
     USERS ||--o{ AUTH_TOKENS : owns
     TENANTS ||--o{ TENANT_INVITATIONS : sends
+    ROLES ||--o{ TENANT_INVITATIONS : proposes
     TENANTS ||--o{ CUSTOMERS : owns
     TENANTS ||--o{ PRODUCTS : owns
     PRODUCTS ||--o{ PRODUCT_VARIANTS : has
@@ -122,22 +173,23 @@ erDiagram
     TENANTS ||--o{ ORDERS : owns
     CUSTOMERS ||--o{ ORDERS : places
     ORDERS ||--o{ ORDER_ITEMS : contains
-    ORDERS ||--o{ ORDER_STATUS_HISTORY : tracks
     ORDERS ||--o{ ORDER_ADDRESSES : snapshots
     ORDERS ||--o{ PAYMENTS : records
+    ORDERS ||--o{ REFUNDS : records
     ORDERS ||--o{ SHIPMENTS : fulfills
+    ORDERS ||--o{ ORDER_STATUS_HISTORY : logs_order
+    ORDERS ||--o{ PAYMENT_STATUS_HISTORY : logs_payment
+    ORDERS ||--o{ FULFILLMENT_STATUS_HISTORY : logs_fulfillment
     ORDERS ||--o{ EXTERNAL_ORDER_MAPPINGS : maps
 ```
 
 ---
 
-## 4. Row-Level Security (RLS) Design
+## 5. Row-Level Security (RLS) Design
 
-### 4.1 Current State vs. Target State
-- `setTenantContext(tx, tenantId)` exists in [auth.middleware.ts](../backend/src/middleware/auth.middleware.ts#L100-L107) and executes `SELECT set_config('app.current_tenant_id', ${tenantId}, true)`.
-- **Currently**, no tables have RLS enabled and `setTenantContext` is not yet called.
+- `setTenantContext(tx, tenantId)` exists in [auth.middleware.ts](../backend/src/middleware/auth.middleware.ts#L100-L107) executing `SELECT set_config('app.current_tenant_id', ${tenantId}, true)`.
+- **Phase 2.2 Rollout:** Enable `ROW LEVEL SECURITY` + `FORCE ROW LEVEL SECURITY` on every tenant-owned table and run the Express runtime under a non-superuser role (`orderpilot_app`) without `BYPASSRLS`:
 
-### 4.2 Standard RLS Policy Template (Apply to Every Tenant-Owned Table)
 ```sql
 ALTER TABLE <table_name> ENABLE ROW LEVEL SECURITY;
 ALTER TABLE <table_name> FORCE ROW LEVEL SECURITY;
@@ -150,8 +202,3 @@ CREATE POLICY tenant_isolation_policy ON <table_name>
     tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid
   );
 ```
-
-### 4.3 Critical Operational Rules
-1. The runtime database user (`DATABASE_URL`) must be a **non-superuser** role without `BYPASSRLS` (otherwise PostgreSQL silently bypasses RLS policies).
-2. Always use `set_config(..., true)` (transaction-local) inside `db.transaction` so connection pool reuse never leaks tenant context across requests.
-3. Migrations run under a privileged migration role, while the Express app runs under the restricted `orderpilot_app` role.

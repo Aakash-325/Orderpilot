@@ -1,61 +1,7 @@
-import express from "express";
-import cors from "cors";
+import { app } from "./app.js";
 import { config } from "./config/config.js";
 import { sql } from "./db/index.js";
 import { redis } from "./config/redis.js";
-import authRouter from "./routes/auth.routes.js";
-
-const app = express();
-
-app.use(
-  cors({
-    origin: config.cors_origin,
-    credentials: true,
-  }),
-);
-
-app.use(express.json());
-
-app.get("/", (_req, res) => {
-  res.send("Welcome to the OrderPilot API!");
-});
-
-app.get("/api/health", async (_req, res) => {
-  try {
-    await sql`SELECT 1`;
-    res.status(200).json({
-      status: "healthy",
-      application: "OrderPilot API",
-      timestamp: new Date().toISOString(),
-    });
-  } catch {
-    res.status(503).json({
-      status: "unhealthy",
-      application: "OrderPilot API",
-      timestamp: new Date().toISOString(),
-    });
-  }
-});
-
-app.use("/api/auth", authRouter);
-
-// Catch-all 404 handler for unmatched routes
-app.use((_req, res) => {
-  res.status(404).json({ message: "Resource not found" });
-});
-
-// Centralized error handling middleware
-app.use(
-  (
-    err: unknown,
-    _req: express.Request,
-    res: express.Response,
-    _next: express.NextFunction,
-  ) => {
-    console.error("Unhandled application error:", err);
-    res.status(500).json({ message: "Internal server error" });
-  },
-);
 
 async function closeConnections() {
   const closers: Promise<unknown>[] = [sql.end()];

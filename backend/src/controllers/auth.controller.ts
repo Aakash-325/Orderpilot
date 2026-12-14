@@ -109,7 +109,11 @@ async function isTokenInCooldown(
   userId: string,
   type: AuthTokenType,
 ): Promise<boolean> {
-  const cooldownMs = config.email_verification_resend_cooldown_seconds * 1000;
+  const cooldownSeconds =
+    type === "password_reset"
+      ? config.password_reset_cooldown_seconds
+      : config.email_verification_resend_cooldown_seconds;
+  const cooldownMs = cooldownSeconds * 1000;
   if (cooldownMs <= 0) {
     return false;
   }
@@ -752,6 +756,15 @@ export const forgotPassword = async (req: Request, res: Response) => {
   }
 };
 
+class ResetPasswordOutcomeError extends Error {
+  readonly status: 400 | 403;
+
+  constructor(status: 400 | 403, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
 export const resetPassword = async (req: Request, res: Response) => {
   try {
     const parseResult = resetPasswordSchema.safeParse(req.body);
@@ -767,15 +780,55 @@ export const resetPassword = async (req: Request, res: Response) => {
     const tokenHash = hashToken(token);
     const now = new Date();
 
+    // Pre-check token and user status before CPU-heavy bcrypt hashing
+    const [candidate] = await db
+      .select({
+        userId: users.id,
+        userStatus: users.status,
+      })
+      .from(authTokens)
+      .innerJoin(users, eq(authTokens.userId, users.id))
+      .where(
+        and(
+          eq(authTokens.tokenHash, tokenHash),
+          eq(authTokens.type, "password_reset"),
+          gt(authTokens.expiresAt, now),
+          isNull(authTokens.usedAt),
+        ),
+      )
+      .limit(1);
+
+    if (!candidate) {
+      return res.status(400).json({
+        message: "Invalid or expired reset token",
+      });
+    }
+
+    if (candidate.userStatus === "suspended") {
+      return res.status(403).json({
+        message: "Account has been suspended. Please contact support.",
+      });
+    }
+
+    if (candidate.userStatus !== "active") {
+      return res.status(403).json({
+        message: "Please verify your email address before resetting your password.",
+      });
+    }
+
+    // Hash outside transaction so slow bcrypt work never holds DB locks
+    const passwordHash = await bcrypt.hash(password, 12);
+    const claimTime = new Date();
+
     const result = await db.transaction(async (tx) => {
       const [markToken] = await tx
         .update(authTokens)
-        .set({ usedAt: now })
+        .set({ usedAt: claimTime })
         .where(
           and(
             eq(authTokens.tokenHash, tokenHash),
             eq(authTokens.type, "password_reset"),
-            gt(authTokens.expiresAt, now),
+            gt(authTokens.expiresAt, claimTime),
             isNull(authTokens.usedAt),
           ),
         )
@@ -784,10 +837,10 @@ export const resetPassword = async (req: Request, res: Response) => {
         });
 
       if (!markToken) {
-        return {
-          status: 400 as const,
-          message: "Invalid or expired reset token",
-        };
+        throw new ResetPasswordOutcomeError(
+          400,
+          "Invalid or expired reset token",
+        );
       }
 
       const [user] = await tx
@@ -800,31 +853,29 @@ export const resetPassword = async (req: Request, res: Response) => {
         .limit(1);
 
       if (!user) {
-        return {
-          status: 400 as const,
-          message: "Invalid or expired reset token",
-        };
+        throw new ResetPasswordOutcomeError(
+          400,
+          "Invalid or expired reset token",
+        );
       }
 
       if (user.status === "suspended") {
-        return {
-          status: 403 as const,
-          message: "Account has been suspended. Please contact support.",
-        };
+        throw new ResetPasswordOutcomeError(
+          403,
+          "Account has been suspended. Please contact support.",
+        );
       }
 
       if (user.status !== "active") {
-        return {
-          status: 403 as const,
-          message: "Please verify your email address before resetting your password.",
-        };
+        throw new ResetPasswordOutcomeError(
+          403,
+          "Please verify your email address before resetting your password.",
+        );
       }
-
-      const passwordHash = await bcrypt.hash(password, 12);
 
       await tx
         .update(users)
-        .set({ passwordHash, updatedAt: now })
+        .set({ passwordHash, updatedAt: claimTime })
         .where(eq(users.id, user.id));
 
       return {
@@ -835,6 +886,10 @@ export const resetPassword = async (req: Request, res: Response) => {
 
     return res.status(result.status).json({ message: result.message });
   } catch (error) {
+    if (error instanceof ResetPasswordOutcomeError) {
+      return res.status(error.status).json({ message: error.message });
+    }
+
     console.error("ResetPassword error:", error);
     return res.status(500).json({
       message: "Internal server error",

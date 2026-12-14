@@ -4,6 +4,7 @@ import {
   timestamp,
   uuid,
   uniqueIndex,
+  boolean,
   index,
 } from "drizzle-orm/pg-core";
 
@@ -66,7 +67,9 @@ export const tenantMemberships = pgTable(
       .references(() => tenant.id, {
         onDelete: "cascade",
       }),
-    role: text("role").notNull().default("owner"),
+    roleId: uuid("role_id")
+      .notNull()
+      .references(() => roles.id, { onDelete: "restrict" }),
     status: text("status").notNull().default("active"),
     createdAt: timestamp("created_at", {
       withTimezone: true,
@@ -79,7 +82,7 @@ export const tenantMemberships = pgTable(
       .notNull()
       .defaultNow(),
   },
-  (table) => [index("tenant_memberships_tenant_id_idx").on(table.tenantId)],
+  (table) => [index("tenant_memberships_tenant_id_idx").on(table.roleId)],
 );
 
 export type AuthTokenType = "email_verification" | "password_reset";
@@ -110,5 +113,70 @@ export const authTokens = pgTable(
   },
   (table) => [
     index("auth_tokens_user_id_type_idx").on(table.userId, table.type),
+  ],
+);
+
+// 1. Roles
+export const roles = pgTable("roles", {
+  id: uuid("id").primaryKey().defaultRandom(),
+
+  code: text("code").notNull().unique(),
+
+  name: text("name").notNull(),
+
+  description: text("description").notNull().default(""),
+
+  isSystem: boolean("is_system").notNull().default(true),
+
+  createdAt: timestamp("created_at", {
+    withTimezone: true,
+  })
+    .notNull()
+    .defaultNow(),
+
+  updatedAt: timestamp("updated_at", {
+    withTimezone: true,
+  })
+    .notNull()
+    .defaultNow(),
+});
+
+// 2. Permissions
+export const permissions = pgTable("permissions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+
+  code: text("code").notNull().unique(),
+
+  name: text("name").notNull(),
+
+  description: text("description").notNull().default(""),
+
+  module: text("module").notNull(),
+
+  createdAt: timestamp("created_at", {
+    withTimezone: true,
+  })
+    .notNull()
+    .defaultNow(),
+});
+
+// 3. Role Permissions (Junction Table)
+export const rolePermissions = pgTable(
+  "role_permissions",
+  {
+    roleId: uuid("role_id")
+      .notNull()
+      .references(() => roles.id, { onDelete: "cascade" }),
+
+    permissionId: uuid("permission_id")
+      .notNull()
+      .references(() => permissions.id, { onDelete: "cascade" }),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.roleId, table.permissionId],
+    }),
+
+    index("role_permissions_permission_id_idx").on(table.permissionId),
   ],
 );
