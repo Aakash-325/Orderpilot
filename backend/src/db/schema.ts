@@ -6,6 +6,7 @@ import {
   uniqueIndex,
   boolean,
   index,
+  primaryKey,
 } from "drizzle-orm/pg-core";
 
 // 1. Tenants (businesses)
@@ -82,7 +83,10 @@ export const tenantMemberships = pgTable(
       .notNull()
       .defaultNow(),
   },
-  (table) => [index("tenant_memberships_tenant_id_idx").on(table.roleId)],
+  (table) => [
+    index("tenant_memberships_tenant_id_idx").on(table.tenantId),
+    index("tenant_memberships_role_id_idx").on(table.roleId),
+  ],
 );
 
 export type AuthTokenType = "email_verification" | "password_reset";

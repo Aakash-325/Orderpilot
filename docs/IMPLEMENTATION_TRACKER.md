@@ -83,8 +83,9 @@ OrderPilot is currently at **early Phase 1–2 (Foundation & Auth)**:
 2. **✅ Resolved (`0.2`) — `frontend/.env.example` Typo & Debug Log**: Fixed `VITE_API_URL=http://localhost:5000` and removed `console.log` from `DashboardPage.tsx`.
 3. **✅ Resolved (`0.3`) — Combined `app` + `server` Entrypoint & Missing `helmet` / Request Logger**: Extracted `createApp()`/`app` to `backend/src/app.ts` with `helmet()`, `trust proxy`, and PII-safe `requestLogger`.
 4. **✅ Resolved (`0.4`) — `resetPassword` Transaction Lock & Shared Cooldown**: Pre-validated token/user status and moved `bcrypt.hash` outside `db.transaction`, added rollback on 403 inside tx, and added `PASSWORD_RESET_COOLDOWN_SECONDS`.
-5. **`[HIGH]` Plain-Text `tenant_memberships.role` Needs `role_id` Normalization (`backend/src/db/schema.ts:69`)**:
-   - Currently stores plain-text `role` (`'owner' | 'manager' | 'employee'`) instead of `role_id` referencing `roles` / `permissions` / `role_permissions`. Remediated in **Phase 0.5–0.7** (while retaining `user_id` unique per the one-user-one-business decision).
+5. **`[IN PROGRESS — 0.5 & 0.6 Implemented, 0.7 Next]` `tenant_memberships.role` -> `role_id` Normalization**:
+   - `0.5` schema & migration (`roles`, `permissions`, `role_permissions`, `tenant_memberships.role_id` in [schema.ts](../backend/src/db/schema.ts) and [0003_odd_robbie_robertson.sql](../backend/drizzle/0003_odd_robbie_robertson.sql)) and `0.6` idempotent seed ([rbac.ts](../backend/src/constants/rbac.ts), [rbac.seed.ts](../backend/src/db/seed/rbac.seed.ts)) are implemented.
+   - Pending **Step `0.7`**: update [auth.controller.ts](../backend/src/controllers/auth.controller.ts) (`register`, `login`, `getMe`) to resolve `role_id` via `roles` (currently causes 4 expected `tsc --noEmit` errors at lines `262, 317, 397, 513`) and add `requirePermission(...)` middleware.
 6. **`[LOW]` `VerifyEmailPage.tsx:64` Effect Dependency**:
    - `VerifyEmailPage.tsx` passes `verifyMutation` (unstable object reference) in `useEffect` deps (mitigated by `attemptedTokenRef`).
 7. **`[LOW]` `drizzle.config.ts` Fails Without `.env`**:
