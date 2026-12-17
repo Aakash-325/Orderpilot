@@ -7,11 +7,13 @@ import { z } from "zod";
 import { db } from "../db/index.js";
 import {
   authTokens,
+  roles,
   users,
   tenant,
   tenantMemberships,
   type AuthTokenType,
 } from "../db/schema.js";
+import { ROLE_CODES } from "../constants/rbac.js";
 import { config } from "../config/config.js";
 import type { AuthenticatedRequest } from "../middleware/auth.middleware.js";
 import {
@@ -255,13 +257,23 @@ export const register = async (req: Request, res: Response) => {
         throw new Error("Failed to create user");
       }
 
-      // 3. Create tenant membership with role 'owner'
+      // 3. Create tenant membership with seeded 'owner' role
+      const [ownerRole] = await tx
+        .select({ id: roles.id, code: roles.code })
+        .from(roles)
+        .where(eq(roles.code, ROLE_CODES.OWNER))
+        .limit(1);
+
+      if (!ownerRole) {
+        throw new Error("System role 'owner' is not seeded");
+      }
+
       const [membership] = await tx
         .insert(tenantMemberships)
         .values({
           userId: newUser.id,
           tenantId: newTenant.id,
-          role: "owner",
+          roleId: ownerRole.id,
           status: "active",
         })
         .returning();
@@ -281,6 +293,7 @@ export const register = async (req: Request, res: Response) => {
         user: newUser,
         tenant: newTenant,
         membership,
+        roleCode: ownerRole.code,
         verificationToken,
       };
     });
@@ -314,7 +327,7 @@ export const register = async (req: Request, res: Response) => {
       },
       membership: {
         id: result.membership.id,
-        role: result.membership.role,
+        role: result.roleCode,
         status: result.membership.status,
       },
     });
@@ -394,7 +407,7 @@ export const login = async (req: Request, res: Response) => {
     const memberships = await db
       .select({
         membershipId: tenantMemberships.id,
-        role: tenantMemberships.role,
+        role: roles.code,
         status: tenantMemberships.status,
         tenantId: tenant.id,
         tenantName: tenant.name,
@@ -402,6 +415,7 @@ export const login = async (req: Request, res: Response) => {
       })
       .from(tenantMemberships)
       .innerJoin(tenant, eq(tenantMemberships.tenantId, tenant.id))
+      .innerJoin(roles, eq(tenantMemberships.roleId, roles.id))
       .where(
         and(
           eq(tenantMemberships.userId, user.id),
@@ -510,7 +524,7 @@ export const getMe = async (req: AuthenticatedRequest, res: Response) => {
     const memberships = await db
       .select({
         membershipId: tenantMemberships.id,
-        role: tenantMemberships.role,
+        role: roles.code,
         status: tenantMemberships.status,
         tenantId: tenant.id,
         tenantName: tenant.name,
@@ -518,6 +532,7 @@ export const getMe = async (req: AuthenticatedRequest, res: Response) => {
       })
       .from(tenantMemberships)
       .innerJoin(tenant, eq(tenantMemberships.tenantId, tenant.id))
+      .innerJoin(roles, eq(tenantMemberships.roleId, roles.id))
       .where(whereConditions)
       .limit(1);
 

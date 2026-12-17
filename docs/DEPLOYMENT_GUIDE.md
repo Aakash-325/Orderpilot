@@ -80,7 +80,7 @@ npm run dev            # Starts Vite dev server on http://localhost:5173
 | --- | --- | --- |
 | Backend Typecheck | `cd backend && npm run typecheck` | Passing (`tsc --noEmit`) |
 | Backend Build | `cd backend && npm run build` | Passing (`dist/server.js`) |
-| Backend Tests | `cd backend && npm test` | Currently aliases `npm run typecheck` (Vitest harness added in Phase 0.8; Supertest integration suites in Phase 1.1) |
+| Backend Tests | `cd backend && npm test` | Passing (`vitest run`: 6/6 in `tests/rbac.test.ts`; auth/domain integration suites in Phase 1.1+) |
 | Frontend Lint | `cd frontend && npm run lint` | Passing (`eslint .`) |
 | Frontend Build | `cd frontend && npm run build` | Passing (`tsc -b && vite build`) |
 
