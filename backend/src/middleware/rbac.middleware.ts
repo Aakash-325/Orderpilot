@@ -10,6 +10,7 @@ import {
   users,
 } from "../db/schema.js";
 import type { AuthenticatedRequest } from "./auth.middleware.js";
+import { sendError } from "../utils/response.js";
 
 /**
  * Enforces database-backed RBAC for tenant routes.
@@ -24,9 +25,7 @@ export function requirePermission(permissionCode: PermissionCode) {
   ) => {
     try {
       if (!req.auth?.userId || !req.auth.tenantId) {
-        return res.status(401).json({
-          message: "Authentication token required",
-        });
+        return sendError(req, res, 401, "Authentication token required");
       }
 
       const [membership] = await db
@@ -55,9 +54,7 @@ export function requirePermission(permissionCode: PermissionCode) {
         membership.userStatus !== "active" ||
         membership.membershipStatus !== "active"
       ) {
-        return res.status(403).json({
-          message: "Forbidden: no active business membership",
-        });
+        return sendError(req, res, 403, "Forbidden: no active business membership");
       }
 
       const [allowed] = await db
@@ -76,9 +73,7 @@ export function requirePermission(permissionCode: PermissionCode) {
         .limit(1);
 
       if (!allowed) {
-        return res.status(403).json({
-          message: "Forbidden: insufficient permissions",
-        });
+        return sendError(req, res, 403, "Forbidden: insufficient permissions");
       }
 
       req.auth = {

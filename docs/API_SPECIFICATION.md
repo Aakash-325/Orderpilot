@@ -5,8 +5,8 @@
 
 > [!IMPORTANT]
 > **API Versioning & Envelope Status:**
-> Currently implemented endpoints live under `/api/health` and `/api/auth/*` and return flat JSON payloads (`{ message, ... }` or `{ message, errors }`).  
-> Per [REQUIREMENTS.md](./REQUIREMENTS.md) (`REQ-NFR-002`), new modules will mount under `/api/v1/*` with a standardized envelope (`{ success, message, data }` / `{ success, message, errors }`), while existing `/api/auth/*` routes keep backward compatibility during frontend migration.
+> Standardized **`/api/v1/health`** and **`/api/v1/auth/*`** endpoints are now live and return `{ success, message, data }` / `{ success, message, errors }`.
+> Legacy `/api/health` and `/api/auth/*` compatibility aliases remain active (returning flat JSON payloads) until frontend migration completes in Phases `1.3`–`1.4`.
 
 ---
 

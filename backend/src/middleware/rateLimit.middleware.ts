@@ -1,5 +1,6 @@
 import type { Request, Response, NextFunction } from "express";
 import { redis } from "../config/redis.js";
+import { sendError } from "../utils/response.js";
 
 export interface RateLimitOptions {
   windowMs: number;
@@ -72,7 +73,7 @@ export function rateLimiter(options: RateLimitOptions) {
     }
 
     if (current > max) {
-      return res.status(429).json({ message });
+      return sendError(req, res, 429, message);
     }
 
     return next();

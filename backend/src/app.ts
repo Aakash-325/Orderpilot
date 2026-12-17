@@ -3,7 +3,12 @@ import cors from "cors";
 import helmet from "helmet";
 import { config } from "./config/config.js";
 import { sql } from "./db/index.js";
-import authRouter from "./routes/auth.routes.js";
+import {
+  errorHandler,
+  notFoundHandler,
+} from "./middleware/error.middleware.js";
+import authRouter from "./modules/auth/auth.routes.js";
+import { sendError, sendSuccess } from "./utils/response.js";
 
 /**
  * Safe request logger that records method, path (without query strings/tokens),
@@ -29,6 +34,36 @@ function requestLogger(
   return next();
 }
 
+async function healthCheck(req: express.Request, res: express.Response) {
+  const timestamp = new Date().toISOString();
+
+  try {
+    await sql`SELECT 1`;
+    return sendSuccess(
+      req,
+      res,
+      200,
+      "OrderPilot API is healthy",
+      {
+        status: "healthy",
+        application: "OrderPilot API",
+        timestamp,
+      },
+      { omitLegacyMessage: true },
+    );
+  } catch {
+    if (req.originalUrl.startsWith("/api/v1")) {
+      return sendError(req, res, 503, "OrderPilot API is unhealthy");
+    }
+
+    return res.status(503).json({
+      status: "unhealthy",
+      application: "OrderPilot API",
+      timestamp,
+    });
+  }
+}
+
 export function createApp() {
   const app = express();
 
@@ -47,42 +82,16 @@ export function createApp() {
     res.send("Welcome to the OrderPilot API!");
   });
 
-  app.get("/api/health", async (_req, res) => {
-    try {
-      await sql`SELECT 1`;
-      res.status(200).json({
-        status: "healthy",
-        application: "OrderPilot API",
-        timestamp: new Date().toISOString(),
-      });
-    } catch {
-      res.status(503).json({
-        status: "unhealthy",
-        application: "OrderPilot API",
-        timestamp: new Date().toISOString(),
-      });
-    }
-  });
+  // Standardized v1 endpoints
+  app.get("/api/v1/health", healthCheck);
+  app.use("/api/v1/auth", authRouter);
 
+  // Legacy compatibility aliases for existing frontend until Phase 1.3–1.4 migration
+  app.get("/api/health", healthCheck);
   app.use("/api/auth", authRouter);
 
-  // Catch-all 404 handler for unmatched routes
-  app.use((_req, res) => {
-    res.status(404).json({ message: "Resource not found" });
-  });
-
-  // Centralized error handling middleware
-  app.use(
-    (
-      err: unknown,
-      _req: express.Request,
-      res: express.Response,
-      _next: express.NextFunction,
-    ) => {
-      console.error("Unhandled application error:", err);
-      res.status(500).json({ message: "Internal server error" });
-    },
-  );
+  app.use(notFoundHandler);
+  app.use(errorHandler);
 
   return app;
 }

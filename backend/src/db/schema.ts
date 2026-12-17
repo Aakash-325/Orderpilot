@@ -3,7 +3,6 @@ import {
   text,
   timestamp,
   uuid,
-  uniqueIndex,
   boolean,
   index,
   primaryKey,

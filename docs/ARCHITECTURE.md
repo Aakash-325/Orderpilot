@@ -56,21 +56,27 @@ backend/src/
 │   ├── config.ts          # Zod env validation + dotenv resolution
 │   ├── email.ts           # Nodemailer Brevo SMTP transporter
 │   └── redis.ts           # Redis client with reconnect backoff
-├── controllers/
-│   └── auth.controller.ts # Auth handlers + Zod schemas + token helpers
+├── constants/
+│   └── rbac.ts            # System roles & MVP permission codes
 ├── db/
 │   ├── index.ts           # postgres-js pool (max 10) + Drizzle instance
-│   └── schema.ts          # tenants, users, tenantMemberships, authTokens
+│   ├── schema.ts          # tenants, users, tenantMemberships, roles, permissions, rolePermissions, authTokens
+│   └── seed/rbac.seed.ts  # Idempotent RBAC seed
 ├── middleware/
-│   ├── auth.middleware.ts # authenticateToken, requireRole, setTenantContext
+│   ├── auth.middleware.ts # authenticateToken, setTenantContext
+│   ├── rbac.middleware.ts # requirePermission(permissionCode)
+│   ├── validate.middleware.ts # validateBody(zodSchema)
+│   ├── error.middleware.ts    # notFoundHandler, errorHandler
 │   └── rateLimit.middleware.ts # Redis INCR/pExpire + in-memory fallback
-├── routes/
-│   └── auth.routes.ts     # /api/auth/* routes + rate limiters
+├── modules/
+│   └── auth/              # auth.{routes,controller,service,validation}.ts
 ├── services/
 │   └── email.service.ts   # sendEmail, sendVerificationEmail, resetPasswordEmail
 ├── utils/
+│   ├── errors.ts          # AppError class
+│   ├── response.ts        # sendSuccess / sendError (/api/v1 envelope + legacy flat compatibility)
 │   └── token.ts           # generateOpaqueToken, hashToken (SHA-256)
-├── app.ts                 # Express app factory (helmet, trust proxy, CORS, logger, /api/health, routes, 404/error handlers)
+├── app.ts                 # Express app factory (helmet, trust proxy, CORS, logger, /api/v1/* + legacy aliases)
 └── server.ts              # Process boot: PostgreSQL & Redis connect, app.listen(), graceful shutdown
 ```
 

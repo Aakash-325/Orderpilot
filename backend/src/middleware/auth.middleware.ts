@@ -3,6 +3,7 @@ import jwt from "jsonwebtoken";
 import { sql } from "drizzle-orm";
 import type { PgTransaction } from "drizzle-orm/pg-core";
 import { config } from "../config/config.js";
+import { sendError } from "../utils/response.js";
 
 export interface AuthContext {
   userId: string;
@@ -36,25 +37,19 @@ export function authenticateToken(
   const authHeader = req.headers.authorization;
 
   if (!authHeader || !authHeader.startsWith("Bearer ")) {
-    return res.status(401).json({
-      message: "Authentication token required",
-    });
+    return sendError(req, res, 401, "Authentication token required");
   }
 
   const token = authHeader.split(" ")[1];
   if (!token) {
-    return res.status(401).json({
-      message: "Authentication token required",
-    });
+    return sendError(req, res, 401, "Authentication token required");
   }
 
   try {
     const decoded = jwt.verify(token, config.jwt_secret) as TokenPayload;
 
     if (!decoded || !decoded.userId || !decoded.tenantId || !decoded.role) {
-      return res.status(401).json({
-        message: "Invalid token payload",
-      });
+      return sendError(req, res, 401, "Invalid token payload");
     }
 
     req.auth = {
@@ -65,32 +60,14 @@ export function authenticateToken(
     };
     req.tenantId = decoded.tenantId;
 
-    next();
+    return next();
   } catch (error) {
     if (error instanceof jwt.TokenExpiredError) {
-      return res.status(401).json({
-        message: "Authentication token has expired",
-      });
+      return sendError(req, res, 401, "Authentication token has expired");
     }
 
-    return res.status(401).json({
-      message: "Invalid or expired token",
-    });
+    return sendError(req, res, 401, "Invalid or expired token");
   }
-}
-
-/**
- * Middleware to enforce specific tenant membership roles.
- */
-export function requireRole(allowedRoles: string[]) {
-  return (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    if (!req.auth || !allowedRoles.includes(req.auth.role)) {
-      return res.status(403).json({
-        message: "Forbidden: insufficient permissions",
-      });
-    }
-    next();
-  };
 }
 
 /**
