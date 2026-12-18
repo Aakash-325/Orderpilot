@@ -2,7 +2,9 @@ import { useMutation } from "@tanstack/react-query";
 import {
   loginUser,
   registerUser,
+  requestPasswordReset,
   resendVerificationEmail,
+  resetUserPassword,
   verifyEmailToken,
 } from "../api/auth.api";
 
@@ -27,5 +29,17 @@ export function useVerifyEmailMutation() {
 export function useResendVerificationMutation() {
   return useMutation({
     mutationFn: resendVerificationEmail,
+  });
+}
+
+export function useForgotPasswordMutation() {
+  return useMutation({
+    mutationFn: requestPasswordReset,
+  });
+}
+
+export function useResetPasswordMutation() {
+  return useMutation({
+    mutationFn: resetUserPassword,
   });
 }

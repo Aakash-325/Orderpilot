@@ -1,10 +1,17 @@
 import axios from "axios";
-import { apiClient } from "@/lib/api-client";
+import {
+  apiClient,
+  type ApiSuccessEnvelope,
+  type ApiValidationErrors,
+} from "@/lib/api-client";
 import type {
+  ForgotPasswordValues,
   LoginFormValues,
   RegisterFormValues,
   ResendVerificationValues,
 } from "../schemas/auth.schemas";
+
+export type { ApiValidationErrors };
 
 export interface AuthUser {
   id: string;
@@ -27,28 +34,36 @@ export interface AuthMembership {
   status: string;
 }
 
-export interface RegisterResponse {
-  message: string;
+export interface RegisterData {
   requiresVerification: boolean;
   user: AuthUser;
   tenant: AuthTenant;
   membership: AuthMembership;
 }
 
-export interface LoginResponse {
+export interface RegisterResponse extends RegisterData {
   message: string;
+}
+
+export interface LoginData {
   token: string;
   user: AuthUser;
   tenant: AuthTenant;
   membership: AuthMembership;
 }
 
-export interface MessageResponse {
+export interface LoginResponse extends LoginData {
   message: string;
 }
 
-export interface ApiValidationErrors {
-  [field: string]: string[] | undefined;
+export interface CurrentUserResponse {
+  user: AuthUser;
+  tenant: AuthTenant | null;
+  membership: AuthMembership | null;
+}
+
+export interface MessageResponse {
+  message: string;
 }
 
 export interface ParsedApiError {
@@ -107,37 +122,84 @@ export function parseAuthApiError(error: unknown): ParsedApiError {
 export async function registerUser(
   payload: RegisterFormValues,
 ): Promise<RegisterResponse> {
-  const response = await apiClient.post<RegisterResponse>(
-    "/api/auth/register",
+  const response = await apiClient.post<ApiSuccessEnvelope<RegisterData>>(
+    "/api/v1/auth/register",
     payload,
   );
-  return response.data;
+  if (!response.data.data) {
+    throw new Error("Unexpected registration response from server");
+  }
+  return {
+    message: response.data.message,
+    ...response.data.data,
+  };
 }
 
 export async function loginUser(
   payload: LoginFormValues,
 ): Promise<LoginResponse> {
-  const response = await apiClient.post<LoginResponse>(
-    "/api/auth/login",
+  const response = await apiClient.post<ApiSuccessEnvelope<LoginData>>(
+    "/api/v1/auth/login",
     payload,
   );
-  return response.data;
+  if (!response.data.data) {
+    throw new Error("Unexpected login response from server");
+  }
+  return {
+    message: response.data.message,
+    ...response.data.data,
+  };
+}
+
+export async function fetchCurrentUser(): Promise<CurrentUserResponse> {
+  const response = await apiClient.get<ApiSuccessEnvelope<CurrentUserResponse>>(
+    "/api/v1/auth/me",
+  );
+  if (!response.data.data) {
+    throw new Error("Unexpected user profile response from server");
+  }
+  return response.data.data;
 }
 
 export async function verifyEmailToken(token: string): Promise<MessageResponse> {
-  const response = await apiClient.post<MessageResponse>(
-    "/api/auth/verify-email",
+  const response = await apiClient.post<ApiSuccessEnvelope>(
+    "/api/v1/auth/verify-email",
     { token },
   );
-  return response.data;
+  return { message: response.data.message };
 }
 
 export async function resendVerificationEmail(
   payload: ResendVerificationValues,
 ): Promise<MessageResponse> {
-  const response = await apiClient.post<MessageResponse>(
-    "/api/auth/resend-verification",
+  const response = await apiClient.post<ApiSuccessEnvelope>(
+    "/api/v1/auth/resend-verification",
     payload,
   );
-  return response.data;
+  return { message: response.data.message };
+}
+
+export interface ResetPasswordPayload {
+  token: string;
+  password: string;
+}
+
+export async function requestPasswordReset(
+  payload: ForgotPasswordValues,
+): Promise<MessageResponse> {
+  const response = await apiClient.post<ApiSuccessEnvelope>(
+    "/api/v1/auth/forgot-password",
+    payload,
+  );
+  return { message: response.data.message };
+}
+
+export async function resetUserPassword(
+  payload: ResetPasswordPayload,
+): Promise<MessageResponse> {
+  const response = await apiClient.post<ApiSuccessEnvelope>(
+    "/api/v1/auth/reset-password",
+    payload,
+  );
+  return { message: response.data.message };
 }

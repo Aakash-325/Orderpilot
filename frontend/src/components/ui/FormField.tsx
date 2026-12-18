@@ -4,6 +4,7 @@ import { cn } from "@/lib/cn";
 export interface FormFieldProps {
   id: string;
   label: string;
+  labelRight?: ReactNode;
   error?: string;
   hint?: string;
   required?: boolean;
@@ -14,6 +15,7 @@ export interface FormFieldProps {
 export function FormField({
   id,
   label,
+  labelRight,
   error,
   hint,
   required,
@@ -37,6 +39,7 @@ export function FormField({
             </span>
           )}
         </label>
+        {labelRight}
       </div>
 
       {children}

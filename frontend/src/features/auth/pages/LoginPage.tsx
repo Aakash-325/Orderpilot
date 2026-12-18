@@ -14,9 +14,12 @@ import {
   useResendVerificationMutation,
 } from "../hooks/useAuthMutations";
 import { loginSchema, type LoginFormValues } from "../schemas/auth.schemas";
+import { setCredentials } from "@/store/authSlice";
+import { useAppDispatch } from "@/store/hooks";
 
 export function LoginPage() {
   const navigate = useNavigate();
+  const dispatch = useAppDispatch();
   const [showPassword, setShowPassword] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
   const [unverifiedEmail, setUnverifiedEmail] = useState<string | null>(null);
@@ -46,7 +49,14 @@ export function LoginPage() {
 
     try {
       const result = await loginMutation.mutateAsync(values);
-      localStorage.setItem("orderpilot_access_token", result.token);
+      dispatch(
+        setCredentials({
+          token: result.token,
+          user: result.user,
+          tenant: result.tenant,
+          membership: result.membership,
+        }),
+      );
       navigate("/");
     } catch (error) {
       const parsed = parseAuthApiError(error);
@@ -153,6 +163,14 @@ export function LoginPage() {
           <FormField
             id="login-password"
             label="Password"
+            labelRight={
+              <Link
+                to="/forgot-password"
+                className="text-xs font-medium text-blue-700 hover:text-blue-800 underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded"
+              >
+                Forgot password?
+              </Link>
+            }
             required
             error={errors.password?.message}
           >

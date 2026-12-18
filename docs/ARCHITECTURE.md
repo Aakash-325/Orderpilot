@@ -119,17 +119,22 @@ backend/src/
 ```text
 frontend/src/
 ├── app/
-│   ├── providers.tsx      # QueryClientProvider (staleTime 30s, retry 1)
-│   └── router.tsx         # createBrowserRouter (needs auth & role route guards)
+│   ├── providers.tsx      # Redux <Provider> + QueryClientProvider + AuthBootstrap
+│   └── router.tsx         # createBrowserRouter with ProtectedRoute & GuestOnlyRoute
 ├── components/
 │   ├── ui/                # Shared primitives: Alert, Button, FormField, Input
 │   └── layout/            # [Planned] AppShell, Sidebar, Topbar
 ├── features/
-│   ├── auth/              # Implemented: register, login, verify-email; Planned: forgot/reset password
-│   ├── dashboard/         # Implemented: minimal health placeholder; Planned: live KPIs
+│   ├── auth/              # register, login, verify-email, forgot-password, reset-password, AuthBootstrap, RouteGuards
+│   ├── dashboard/         # Authenticated workspace summary + /api/v1/health card; [Planned: live KPIs]
 │   └── [orders, customers, products, inventory, team, channels, settings, admin]/
+├── store/
+│   ├── index.ts           # Redux Toolkit configureStore
+│   ├── authSlice.ts       # Token auth state (token, user, tenant, membership, isHydrating)
+│   └── hooks.ts           # Typed useAppDispatch & useAppSelector
 ├── lib/
-│   ├── api-client.ts      # Axios instance (needs Bearer token & 401 refresh interceptors)
+│   ├── auth-token.ts      # localStorage JWT token helpers
+│   ├── api-client.ts      # Axios instance with Bearer JWT & 401 interceptors
 │   └── cn.ts
 └── index.css              # Tailwind CSS v4 @theme design tokens
 ```
