@@ -5,8 +5,6 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import {
   ArrowRight,
   Building2,
-  Eye,
-  EyeOff,
   Globe,
   Lock,
   Mail,
@@ -22,6 +20,7 @@ import {
 } from "../api/auth.api";
 import { AuthLayout } from "../components/AuthLayout";
 import { PasswordStrengthIndicator } from "../components/PasswordStrengthIndicator";
+import { PasswordVisibilityToggle } from "../components/PasswordVisibilityToggle";
 import { VerificationPendingView } from "../components/VerificationPendingView";
 import { useRegisterMutation } from "../hooks/useAuthMutations";
 import {
@@ -265,20 +264,12 @@ export function RegisterPage() {
                 }
                 leftIcon={<Lock className="h-4 w-4" />}
                 rightAdornment={
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((prev) => !prev)}
-                    aria-label={showPassword ? "Hide password" : "Show password"}
-                    aria-pressed={showPassword}
+                  <PasswordVisibilityToggle
+                    visible={showPassword}
+                    label={showPassword ? "Hide password" : "Show password"}
                     disabled={registerMutation.isPending}
-                    className="flex h-8 w-8 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-700 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 disabled:opacity-50"
-                  >
-                    {showPassword ? (
-                      <EyeOff className="h-4 w-4" aria-hidden="true" />
-                    ) : (
-                      <Eye className="h-4 w-4" aria-hidden="true" />
-                    )}
-                  </button>
+                    onToggle={() => setShowPassword((prev) => !prev)}
+                  />
                 }
                 {...register("password")}
               />

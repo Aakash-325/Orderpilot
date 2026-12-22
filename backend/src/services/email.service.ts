@@ -57,8 +57,7 @@ interface ActionEmailParams {
   htmlIntro: string;
   buttonLabel: string;
   expiryText: string;
-  textIgnoreNote: string;
-  htmlIgnoreNote: string;
+  ignoreNote: string;
 }
 
 /**
@@ -75,7 +74,7 @@ async function sendActionEmail(params: ActionEmailParams): Promise<void> {
     params.actionUrl,
     "",
     params.expiryText,
-    params.textIgnoreNote,
+    params.ignoreNote,
   ].join("\n");
 
   const html = `
@@ -91,7 +90,7 @@ async function sendActionEmail(params: ActionEmailParams): Promise<void> {
       <p>Or copy and paste this link into your browser:</p>
       <p style="word-break: break-all;"><a href="${safeUrl}">${safeUrl}</a></p>
       <p style="color: #6b7280; font-size: 14px;">
-        ${escapeHtml(params.expiryText)} ${escapeHtml(params.htmlIgnoreNote)}
+        ${escapeHtml(params.expiryText)} ${escapeHtml(params.ignoreNote)}
       </p>
     </div>
   `.trim();
@@ -127,10 +126,8 @@ export async function sendVerificationEmail(params: {
       "Thanks for registering with OrderPilot. Please confirm your email address to activate your account:",
     buttonLabel: "Verify Email Address",
     expiryText: `This link expires in ${ttlHours} hour${ttlHours === 1 ? "" : "s"}.`,
-    textIgnoreNote:
+    ignoreNote:
       "If you did not create an OrderPilot account, you can safely ignore this email.",
-    htmlIgnoreNote:
-      "If you did not create an account, you can safely ignore this email.",
   });
 }
 
@@ -157,9 +154,7 @@ export async function resetPasswordEmail(params: {
       "We received a request to reset your OrderPilot password. Click the button below to choose a new password:",
     buttonLabel: "Reset Password",
     expiryText: `This link expires in ${ttlMinutes} minute${ttlMinutes === 1 ? "" : "s"}.`,
-    textIgnoreNote:
-      "If you did not request a password reset, you can safely ignore this email.",
-    htmlIgnoreNote:
+    ignoreNote:
       "If you did not request a password reset, you can safely ignore this email.",
   });
 }

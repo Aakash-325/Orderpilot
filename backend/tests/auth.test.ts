@@ -18,7 +18,7 @@ import { seedRbac } from "../src/db/seed/rbac.seed.js";
 import * as emailService from "../src/services/email.service.js";
 import { nextTestIp, resetTenantAndUserData } from "./setup.js";
 
-describe("Phase 1.1 — Auth API Integration Tests (/api/auth)", () => {
+describe("Auth API Integration Tests (/api/v1/auth)", () => {
   beforeAll(async () => {
     await seedRbac();
   });
@@ -42,7 +42,7 @@ describe("Phase 1.1 — Auth API Integration Tests (/api/auth)", () => {
 
     const ip = nextTestIp();
     const res1 = await request(app)
-      .post("/api/auth/register")
+      .post("/api/v1/auth/register")
       .set("X-Forwarded-For", ip)
       .send({
         name: "Aarav Mehta",
@@ -53,19 +53,20 @@ describe("Phase 1.1 — Auth API Integration Tests (/api/auth)", () => {
       });
 
     expect(res1.status).toBe(201);
-    expect(res1.body.requiresVerification).toBe(true);
-    expect(res1.body.user).toMatchObject({
+    expect(res1.body.success).toBe(true);
+    expect(res1.body.data.requiresVerification).toBe(true);
+    expect(res1.body.data.user).toMatchObject({
       email: "aarav@fashionhub.in",
       accountType: "business_user",
       status: "pending_verification",
     });
-    expect(res1.body.tenant.slug).toBe("fashionhub");
-    expect(res1.body.membership.role).toBe(ROLE_CODES.OWNER);
+    expect(res1.body.data.tenant.slug).toBe("fashionhub");
+    expect(res1.body.data.membership.role).toBe(ROLE_CODES.OWNER);
     expect(sendVerifySpy).toHaveBeenCalledTimes(1);
 
     // Duplicate email returns 409 Conflict
     const dupEmailRes = await request(app)
-      .post("/api/auth/register")
+      .post("/api/v1/auth/register")
       .set("X-Forwarded-For", ip)
       .send({
         name: "Aarav Clone",
@@ -77,7 +78,7 @@ describe("Phase 1.1 — Auth API Integration Tests (/api/auth)", () => {
 
     // Same businessName generates incremented unique slug
     const res2 = await request(app)
-      .post("/api/auth/register")
+      .post("/api/v1/auth/register")
       .set("X-Forwarded-For", ip)
       .send({
         name: "Neha Kapoor",
@@ -86,11 +87,11 @@ describe("Phase 1.1 — Auth API Integration Tests (/api/auth)", () => {
         businessName: "FashionHub",
       });
     expect(res2.status).toBe(201);
-    expect(res2.body.tenant.slug).toBe("fashionhub-2");
+    expect(res2.body.data.tenant.slug).toBe("fashionhub-2");
 
     // Validation error returns 400 with field errors
     const invalidRes = await request(app)
-      .post("/api/auth/register")
+      .post("/api/v1/auth/register")
       .set("X-Forwarded-For", ip)
       .send({
         name: "A",
@@ -99,6 +100,7 @@ describe("Phase 1.1 — Auth API Integration Tests (/api/auth)", () => {
         businessName: "",
       });
     expect(invalidRes.status).toBe(400);
+    expect(invalidRes.body.success).toBe(false);
     expect(invalidRes.body.errors).toBeDefined();
   });
 
@@ -112,7 +114,7 @@ describe("Phase 1.1 — Auth API Integration Tests (/api/auth)", () => {
 
     const ip = nextTestIp();
     const regRes = await request(app)
-      .post("/api/auth/register")
+      .post("/api/v1/auth/register")
       .set("X-Forwarded-For", ip)
       .send({
         name: "Rohan Verma",
@@ -125,7 +127,7 @@ describe("Phase 1.1 — Auth API Integration Tests (/api/auth)", () => {
 
     // Unverified user cannot log in
     const unverifiedLogin = await request(app)
-      .post("/api/auth/login")
+      .post("/api/v1/auth/login")
       .set("X-Forwarded-For", ip)
       .send({
         email: "rohan@store.in",
@@ -135,7 +137,7 @@ describe("Phase 1.1 — Auth API Integration Tests (/api/auth)", () => {
 
     // First verification succeeds
     const verifyRes = await request(app)
-      .post("/api/auth/verify-email")
+      .post("/api/v1/auth/verify-email")
       .set("X-Forwarded-For", ip)
       .send({ token: capturedToken });
     expect(verifyRes.status).toBe(200);
@@ -143,14 +145,14 @@ describe("Phase 1.1 — Auth API Integration Tests (/api/auth)", () => {
     const [verifiedUser] = await db
       .select({ status: users.status, emailVerifiedAt: users.emailVerifiedAt })
       .from(users)
-      .where(eq(users.id, regRes.body.user.id))
+      .where(eq(users.id, regRes.body.data.user.id))
       .limit(1);
     expect(verifiedUser?.status).toBe("active");
     expect(verifiedUser?.emailVerifiedAt).not.toBeNull();
 
     // Reusing same verification token fails with 400
     const reuseRes = await request(app)
-      .post("/api/auth/verify-email")
+      .post("/api/v1/auth/verify-email")
       .set("X-Forwarded-For", ip)
       .send({ token: capturedToken });
     expect(reuseRes.status).toBe(400);
@@ -163,7 +165,7 @@ describe("Phase 1.1 — Auth API Integration Tests (/api/auth)", () => {
 
     const ip = nextTestIp();
     const regRes = await request(app)
-      .post("/api/auth/register")
+      .post("/api/v1/auth/register")
       .set("X-Forwarded-For", ip)
       .send({
         name: "Mira Nair",
@@ -176,7 +178,7 @@ describe("Phase 1.1 — Auth API Integration Tests (/api/auth)", () => {
 
     // Immediate resend hits cooldown -> generic 200 without sending a 2nd email
     const cooldownRes = await request(app)
-      .post("/api/auth/resend-verification")
+      .post("/api/v1/auth/resend-verification")
       .set("X-Forwarded-For", ip)
       .send({ email: "mira@craft.in" });
     expect(cooldownRes.status).toBe(200);
@@ -184,7 +186,7 @@ describe("Phase 1.1 — Auth API Integration Tests (/api/auth)", () => {
 
     // Non-existent email also returns generic 200
     const unknownRes = await request(app)
-      .post("/api/auth/resend-verification")
+      .post("/api/v1/auth/resend-verification")
       .set("X-Forwarded-For", ip)
       .send({ email: "nobody@unknown.in" });
     expect(unknownRes.status).toBe(200);
@@ -194,10 +196,10 @@ describe("Phase 1.1 — Auth API Integration Tests (/api/auth)", () => {
     await db
       .update(authTokens)
       .set({ createdAt: new Date(Date.now() - 120_000) })
-      .where(eq(authTokens.userId, regRes.body.user.id));
+      .where(eq(authTokens.userId, regRes.body.data.user.id));
 
     const resendRes = await request(app)
-      .post("/api/auth/resend-verification")
+      .post("/api/v1/auth/resend-verification")
       .set("X-Forwarded-For", ip)
       .send({ email: "mira@craft.in" });
     expect(resendRes.status).toBe(200);
@@ -205,15 +207,15 @@ describe("Phase 1.1 — Auth API Integration Tests (/api/auth)", () => {
 
     // Rate limit on resend-verification is 5 per 15 min per IP; requests 4 and 5 succeed, 6th returns 429
     const r4 = await request(app)
-      .post("/api/auth/resend-verification")
+      .post("/api/v1/auth/resend-verification")
       .set("X-Forwarded-For", ip)
       .send({ email: "nobody@unknown.in" });
     const r5 = await request(app)
-      .post("/api/auth/resend-verification")
+      .post("/api/v1/auth/resend-verification")
       .set("X-Forwarded-For", ip)
       .send({ email: "nobody@unknown.in" });
     const r6 = await request(app)
-      .post("/api/auth/resend-verification")
+      .post("/api/v1/auth/resend-verification")
       .set("X-Forwarded-For", ip)
       .send({ email: "nobody@unknown.in" });
 
@@ -222,10 +224,10 @@ describe("Phase 1.1 — Auth API Integration Tests (/api/auth)", () => {
     expect(r6.status).toBe(429);
   });
 
-  it("authenticates active users, rejects invalid credentials or suspended accounts, and protects GET /api/auth/me", async () => {
+  it("authenticates active users, rejects invalid credentials or suspended accounts, and protects GET /api/v1/auth/me", async () => {
     const ip = nextTestIp();
     const regRes = await request(app)
-      .post("/api/auth/register")
+      .post("/api/v1/auth/register")
       .set("X-Forwarded-For", ip)
       .send({
         name: "Kabir Sen",
@@ -238,52 +240,52 @@ describe("Phase 1.1 — Auth API Integration Tests (/api/auth)", () => {
     await db
       .update(users)
       .set({ status: "active", emailVerifiedAt: new Date() })
-      .where(eq(users.id, regRes.body.user.id));
+      .where(eq(users.id, regRes.body.data.user.id));
 
     const wrongPass = await request(app)
-      .post("/api/auth/login")
+      .post("/api/v1/auth/login")
       .set("X-Forwarded-For", ip)
       .send({ email: "kabir@loom.in", password: "WrongPassword!" });
     expect(wrongPass.status).toBe(401);
 
     const unknownUser = await request(app)
-      .post("/api/auth/login")
+      .post("/api/v1/auth/login")
       .set("X-Forwarded-For", ip)
       .send({ email: "ghost@loom.in", password: "StrongPassword123!" });
     expect(unknownUser.status).toBe(401);
 
     const loginRes = await request(app)
-      .post("/api/auth/login")
+      .post("/api/v1/auth/login")
       .set("X-Forwarded-For", ip)
       .send({ email: "kabir@loom.in", password: "StrongPassword123!" });
     expect(loginRes.status).toBe(200);
-    expect(loginRes.body.token).toBeTruthy();
+    expect(loginRes.body.data.token).toBeTruthy();
 
     // GET /me without token -> 401
-    const noAuthMe = await request(app).get("/api/auth/me");
+    const noAuthMe = await request(app).get("/api/v1/auth/me");
     expect(noAuthMe.status).toBe(401);
 
     // GET /me with valid token -> 200
     const meRes = await request(app)
-      .get("/api/auth/me")
-      .set("Authorization", `Bearer ${loginRes.body.token}`);
+      .get("/api/v1/auth/me")
+      .set("Authorization", `Bearer ${loginRes.body.data.token}`);
     expect(meRes.status).toBe(200);
-    expect(meRes.body.user.email).toBe("kabir@loom.in");
-    expect(meRes.body.membership.role).toBe(ROLE_CODES.OWNER);
+    expect(meRes.body.data.user.email).toBe("kabir@loom.in");
+    expect(meRes.body.data.membership.role).toBe(ROLE_CODES.OWNER);
 
     // Suspend user -> login and /me both return 403
     await db
       .update(users)
       .set({ status: "suspended" })
-      .where(eq(users.id, regRes.body.user.id));
+      .where(eq(users.id, regRes.body.data.user.id));
 
     const suspendedMe = await request(app)
-      .get("/api/auth/me")
-      .set("Authorization", `Bearer ${loginRes.body.token}`);
+      .get("/api/v1/auth/me")
+      .set("Authorization", `Bearer ${loginRes.body.data.token}`);
     expect(suspendedMe.status).toBe(403);
 
     const suspendedLogin = await request(app)
-      .post("/api/auth/login")
+      .post("/api/v1/auth/login")
       .set("X-Forwarded-For", ip)
       .send({ email: "kabir@loom.in", password: "StrongPassword123!" });
     expect(suspendedLogin.status).toBe(403);
@@ -306,7 +308,7 @@ describe("Phase 1.1 — Auth API Integration Tests (/api/auth)", () => {
 
     const ip = nextTestIp();
     const regRes = await request(app)
-      .post("/api/auth/register")
+      .post("/api/v1/auth/register")
       .set("X-Forwarded-For", ip)
       .send({
         name: "Ananya Roy",
@@ -318,7 +320,7 @@ describe("Phase 1.1 — Auth API Integration Tests (/api/auth)", () => {
 
     // Unverified user receives generic 200 without sending reset email
     const unverifiedForgot = await request(app)
-      .post("/api/auth/forgot-password")
+      .post("/api/v1/auth/forgot-password")
       .set("X-Forwarded-For", ip)
       .send({ email: "ananya@silk.in" });
     expect(unverifiedForgot.status).toBe(200);
@@ -326,14 +328,14 @@ describe("Phase 1.1 — Auth API Integration Tests (/api/auth)", () => {
 
     // Verify email first
     const verifyRes = await request(app)
-      .post("/api/auth/verify-email")
+      .post("/api/v1/auth/verify-email")
       .set("X-Forwarded-For", ip)
       .send({ token: verificationToken });
     expect(verifyRes.status).toBe(200);
 
     // Request password reset for active user
     const forgotRes = await request(app)
-      .post("/api/auth/forgot-password")
+      .post("/api/v1/auth/forgot-password")
       .set("X-Forwarded-For", ip)
       .send({ email: "ananya@silk.in" });
     expect(forgotRes.status).toBe(200);
@@ -342,34 +344,34 @@ describe("Phase 1.1 — Auth API Integration Tests (/api/auth)", () => {
 
     // Using an email_verification token on reset-password must fail
     const wrongTypeRes = await request(app)
-      .post("/api/auth/reset-password")
+      .post("/api/v1/auth/reset-password")
       .set("X-Forwarded-For", ip)
       .send({ token: verificationToken, password: "NewPassword123!" });
     expect(wrongTypeRes.status).toBe(400);
 
     // Reset password with valid reset token
     const resetRes = await request(app)
-      .post("/api/auth/reset-password")
+      .post("/api/v1/auth/reset-password")
       .set("X-Forwarded-For", ip)
       .send({ token: resetToken, password: "NewPassword123!" });
     expect(resetRes.status).toBe(200);
 
     // Reusing reset token fails with 400
     const reuseResetRes = await request(app)
-      .post("/api/auth/reset-password")
+      .post("/api/v1/auth/reset-password")
       .set("X-Forwarded-For", ip)
       .send({ token: resetToken, password: "AnotherPassword123!" });
     expect(reuseResetRes.status).toBe(400);
 
     // Old password fails, new password succeeds
     const oldLogin = await request(app)
-      .post("/api/auth/login")
+      .post("/api/v1/auth/login")
       .set("X-Forwarded-For", ip)
       .send({ email: "ananya@silk.in", password: "OldPassword123!" });
     expect(oldLogin.status).toBe(401);
 
     const newLogin = await request(app)
-      .post("/api/auth/login")
+      .post("/api/v1/auth/login")
       .set("X-Forwarded-For", ip)
       .send({ email: "ananya@silk.in", password: "NewPassword123!" });
     expect(newLogin.status).toBe(200);

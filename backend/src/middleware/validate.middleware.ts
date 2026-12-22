@@ -11,7 +11,6 @@ export function validateBody<TSchema extends z.ZodType>(schema: TSchema) {
 
     if (!parseResult.success) {
       return sendError(
-        req,
         res,
         400,
         "Validation failed",

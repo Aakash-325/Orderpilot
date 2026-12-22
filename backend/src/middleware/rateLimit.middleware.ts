@@ -73,7 +73,7 @@ export function rateLimiter(options: RateLimitOptions) {
     }
 
     if (current > max) {
-      return sendError(req, res, 429, message);
+      return sendError(res, 429, message);
     }
 
     return next();

@@ -35,21 +35,17 @@ export function authenticateToken(
   next: NextFunction,
 ) {
   const authHeader = req.headers.authorization;
+  const token = authHeader?.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
 
-  if (!authHeader || !authHeader.startsWith("Bearer ")) {
-    return sendError(req, res, 401, "Authentication token required");
-  }
-
-  const token = authHeader.split(" ")[1];
   if (!token) {
-    return sendError(req, res, 401, "Authentication token required");
+    return sendError(res, 401, "Authentication token required");
   }
 
   try {
     const decoded = jwt.verify(token, config.jwt_secret) as TokenPayload;
 
-    if (!decoded || !decoded.userId || !decoded.tenantId || !decoded.role) {
-      return sendError(req, res, 401, "Invalid token payload");
+    if (!decoded?.userId || !decoded.tenantId || !decoded.role) {
+      return sendError(res, 401, "Invalid token payload");
     }
 
     req.auth = {
@@ -62,11 +58,11 @@ export function authenticateToken(
 
     return next();
   } catch (error) {
-    if (error instanceof jwt.TokenExpiredError) {
-      return sendError(req, res, 401, "Authentication token has expired");
-    }
-
-    return sendError(req, res, 401, "Invalid or expired token");
+    const message =
+      error instanceof jwt.TokenExpiredError
+        ? "Authentication token has expired"
+        : "Invalid or expired token";
+    return sendError(res, 401, message);
   }
 }
 

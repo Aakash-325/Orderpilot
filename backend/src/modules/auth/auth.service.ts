@@ -50,15 +50,35 @@ function createAccessToken(payload: {
   tenantId: string;
   role: string;
 }): string {
-  if (!config.jwt_secret) {
-    throw new Error("JWT_SECRET is not configured");
-  }
-
-  const expiresIn = (config.jwt_expires_in || "15m") as unknown as NonNullable<
+  const expiresIn = (config.jwt_expires_in || "15m") as NonNullable<
     jwt.SignOptions["expiresIn"]
   >;
 
   return jwt.sign(payload, config.jwt_secret, { expiresIn });
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    (error as { code?: string }).code === "23505"
+  );
+}
+
+function assertResetEligible(status: string): void {
+  if (status === "suspended") {
+    throw new AppError(
+      403,
+      "Account has been suspended. Please contact support.",
+    );
+  }
+  if (status !== "active") {
+    throw new AppError(
+      403,
+      "Please verify your email address before resetting your password.",
+    );
+  }
 }
 
 async function isTokenInCooldown(
@@ -281,12 +301,7 @@ export async function registerBusiness(input: RegisterInput) {
       },
     };
   } catch (error: unknown) {
-    if (
-      error &&
-      typeof error === "object" &&
-      "code" in error &&
-      (error as { code?: string }).code === "23505"
-    ) {
+    if (isUniqueViolation(error)) {
       throw new AppError(409, "Email or business name already exists");
     }
     throw error;
@@ -567,19 +582,7 @@ export async function confirmPasswordReset(input: ResetPasswordInput) {
     throw new AppError(400, "Invalid or expired reset token");
   }
 
-  if (candidate.userStatus === "suspended") {
-    throw new AppError(
-      403,
-      "Account has been suspended. Please contact support.",
-    );
-  }
-
-  if (candidate.userStatus !== "active") {
-    throw new AppError(
-      403,
-      "Please verify your email address before resetting your password.",
-    );
-  }
+  assertResetEligible(candidate.userStatus);
 
   // Hash outside transaction so slow bcrypt work never holds DB locks
   const passwordHash = await bcrypt.hash(input.password, 12);
@@ -613,19 +616,7 @@ export async function confirmPasswordReset(input: ResetPasswordInput) {
       throw new AppError(400, "Invalid or expired reset token");
     }
 
-    if (user.status === "suspended") {
-      throw new AppError(
-        403,
-        "Account has been suspended. Please contact support.",
-      );
-    }
-
-    if (user.status !== "active") {
-      throw new AppError(
-        403,
-        "Please verify your email address before resetting your password.",
-      );
-    }
+    assertResetEligible(user.status);
 
     await tx
       .update(users)

@@ -28,7 +28,6 @@ export async function register(
   try {
     const data = await registerBusiness(req.body as RegisterInput);
     return sendSuccess(
-      req,
       res,
       201,
       "Registration successful. Please check your email to verify your account.",
@@ -42,7 +41,7 @@ export async function register(
 export async function login(req: Request, res: Response, next: NextFunction) {
   try {
     const data = await loginUser(req.body as LoginInput);
-    return sendSuccess(req, res, 200, "Login successful", data);
+    return sendSuccess(res, 200, "Login successful", data);
   } catch (error) {
     return next(error);
   }
@@ -59,9 +58,7 @@ export async function getMe(
     }
 
     const data = await getCurrentUser(req.auth.userId, req.auth.tenantId);
-    return sendSuccess(req, res, 200, "Authenticated user fetched", data, {
-      omitLegacyMessage: true,
-    });
+    return sendSuccess(res, 200, "Authenticated user fetched", data);
   } catch (error) {
     return next(error);
   }
@@ -74,7 +71,7 @@ export async function verifyEmail(
 ) {
   try {
     const result = await verifyUserEmail(req.body as VerifyEmailInput);
-    return sendSuccess(req, res, 200, result.message);
+    return sendSuccess(res, 200, result.message);
   } catch (error) {
     return next(error);
   }
@@ -89,7 +86,7 @@ export async function resendVerification(
     const result = await resendUserVerification(
       req.body as ResendVerificationInput,
     );
-    return sendSuccess(req, res, 200, result.message);
+    return sendSuccess(res, 200, result.message);
   } catch (error) {
     return next(error);
   }
@@ -102,7 +99,7 @@ export async function forgotPassword(
 ) {
   try {
     const result = await requestPasswordReset(req.body as ForgotPasswordInput);
-    return sendSuccess(req, res, 200, result.message);
+    return sendSuccess(res, 200, result.message);
   } catch (error) {
     return next(error);
   }
@@ -115,7 +112,7 @@ export async function resetPassword(
 ) {
   try {
     const result = await confirmPasswordReset(req.body as ResetPasswordInput);
-    return sendSuccess(req, res, 200, result.message);
+    return sendSuccess(res, 200, result.message);
   } catch (error) {
     return next(error);
   }

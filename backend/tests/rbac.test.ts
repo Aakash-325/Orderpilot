@@ -195,7 +195,7 @@ describe("Phase 0.8 — RBAC Seed, Auth Role Resolution & Permission Enforcement
   });
 
   it("assigns the seeded owner role_id when registering a new business workspace", async () => {
-    const response = await request(app).post("/api/auth/register").send({
+    const response = await request(app).post("/api/v1/auth/register").send({
       name: "Aarav Mehta",
       email: "aarav@fashionhub.in",
       password: "StrongPassword123!",
@@ -203,12 +203,13 @@ describe("Phase 0.8 — RBAC Seed, Auth Role Resolution & Permission Enforcement
     });
 
     expect(response.status).toBe(201);
-    expect(response.body.membership).toMatchObject({
+    expect(response.body.success).toBe(true);
+    expect(response.body.data.membership).toMatchObject({
       role: ROLE_CODES.OWNER,
       status: "active",
     });
 
-    const userId = response.body.user?.id as string;
+    const userId = response.body.data.user?.id as string;
     expect(userId).toBeTruthy();
 
     const [membershipRow] = await db
@@ -228,8 +229,8 @@ describe("Phase 0.8 — RBAC Seed, Auth Role Resolution & Permission Enforcement
     );
   });
 
-  it("resolves role from roles via role_id during login and GET /api/auth/me", async () => {
-    const registerRes = await request(app).post("/api/auth/register").send({
+  it("resolves role from roles via role_id during login and GET /api/v1/auth/me", async () => {
+    const registerRes = await request(app).post("/api/v1/auth/register").send({
       name: "Priya Sharma",
       email: "priya@craftstore.in",
       password: "StrongPassword123!",
@@ -241,24 +242,24 @@ describe("Phase 0.8 — RBAC Seed, Auth Role Resolution & Permission Enforcement
     await db
       .update(users)
       .set({ status: "active", emailVerifiedAt: new Date() })
-      .where(eq(users.id, registerRes.body.user.id));
+      .where(eq(users.id, registerRes.body.data.user.id));
 
-    const loginRes = await request(app).post("/api/auth/login").send({
+    const loginRes = await request(app).post("/api/v1/auth/login").send({
       email: "priya@craftstore.in",
       password: "StrongPassword123!",
     });
 
     expect(loginRes.status).toBe(200);
-    expect(loginRes.body.token).toBeTruthy();
-    expect(loginRes.body.membership.role).toBe(ROLE_CODES.OWNER);
+    expect(loginRes.body.data.token).toBeTruthy();
+    expect(loginRes.body.data.membership.role).toBe(ROLE_CODES.OWNER);
 
     const meRes = await request(app)
-      .get("/api/auth/me")
-      .set("Authorization", `Bearer ${loginRes.body.token}`);
+      .get("/api/v1/auth/me")
+      .set("Authorization", `Bearer ${loginRes.body.data.token}`);
 
     expect(meRes.status).toBe(200);
-    expect(meRes.body.membership.role).toBe(ROLE_CODES.OWNER);
-    expect(meRes.body.tenant.id).toBe(registerRes.body.tenant.id);
+    expect(meRes.body.data.membership.role).toBe(ROLE_CODES.OWNER);
+    expect(meRes.body.data.tenant.id).toBe(registerRes.body.data.tenant.id);
   });
 
   it("allows permitted actions and denies forbidden actions for owner, manager, and employee", async () => {

@@ -34,33 +34,18 @@ function requestLogger(
   return next();
 }
 
-async function healthCheck(req: express.Request, res: express.Response) {
+async function healthCheck(_req: express.Request, res: express.Response) {
   const timestamp = new Date().toISOString();
 
   try {
     await sql`SELECT 1`;
-    return sendSuccess(
-      req,
-      res,
-      200,
-      "OrderPilot API is healthy",
-      {
-        status: "healthy",
-        application: "OrderPilot API",
-        timestamp,
-      },
-      { omitLegacyMessage: true },
-    );
-  } catch {
-    if (req.originalUrl.startsWith("/api/v1")) {
-      return sendError(req, res, 503, "OrderPilot API is unhealthy");
-    }
-
-    return res.status(503).json({
-      status: "unhealthy",
+    return sendSuccess(res, 200, "OrderPilot API is healthy", {
+      status: "healthy",
       application: "OrderPilot API",
       timestamp,
     });
+  } catch {
+    return sendError(res, 503, "OrderPilot API is unhealthy");
   }
 }
 
@@ -82,13 +67,8 @@ export function createApp() {
     res.send("Welcome to the OrderPilot API!");
   });
 
-  // Standardized v1 endpoints
   app.get("/api/v1/health", healthCheck);
   app.use("/api/v1/auth", authRouter);
-
-  // Legacy compatibility aliases for existing frontend until Phase 1.3–1.4 migration
-  app.get("/api/health", healthCheck);
-  app.use("/api/auth", authRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

@@ -5,8 +5,6 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import {
   ArrowRight,
   CheckCircle2,
-  Eye,
-  EyeOff,
   Lock,
   ShieldAlert,
 } from "lucide-react";
@@ -17,40 +15,12 @@ import { Input } from "@/components/ui/Input";
 import { parseAuthApiError } from "../api/auth.api";
 import { AuthLayout } from "../components/AuthLayout";
 import { PasswordStrengthIndicator } from "../components/PasswordStrengthIndicator";
+import { PasswordVisibilityToggle } from "../components/PasswordVisibilityToggle";
 import { useResetPasswordMutation } from "../hooks/useAuthMutations";
 import {
   resetPasswordSchema,
   type ResetPasswordValues,
 } from "../schemas/auth.schemas";
-
-function PasswordVisibilityToggle({
-  visible,
-  label,
-  disabled,
-  onToggle,
-}: {
-  visible: boolean;
-  label: string;
-  disabled: boolean;
-  onToggle: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onToggle}
-      aria-label={label}
-      aria-pressed={visible}
-      disabled={disabled}
-      className="flex h-8 w-8 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-700 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 disabled:opacity-50"
-    >
-      {visible ? (
-        <EyeOff className="h-4 w-4" aria-hidden="true" />
-      ) : (
-        <Eye className="h-4 w-4" aria-hidden="true" />
-      )}
-    </button>
-  );
-}
 
 export function ResetPasswordPage() {
   const [searchParams] = useSearchParams();

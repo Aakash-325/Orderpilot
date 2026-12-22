@@ -25,7 +25,7 @@ export function requirePermission(permissionCode: PermissionCode) {
   ) => {
     try {
       if (!req.auth?.userId || !req.auth.tenantId) {
-        return sendError(req, res, 401, "Authentication token required");
+        return sendError(res, 401, "Authentication token required");
       }
 
       const [membership] = await db
@@ -54,7 +54,7 @@ export function requirePermission(permissionCode: PermissionCode) {
         membership.userStatus !== "active" ||
         membership.membershipStatus !== "active"
       ) {
-        return sendError(req, res, 403, "Forbidden: no active business membership");
+        return sendError(res, 403, "Forbidden: no active business membership");
       }
 
       const [allowed] = await db
@@ -73,7 +73,7 @@ export function requirePermission(permissionCode: PermissionCode) {
         .limit(1);
 
       if (!allowed) {
-        return sendError(req, res, 403, "Forbidden: insufficient permissions");
+        return sendError(res, 403, "Forbidden: insufficient permissions");
       }
 
       req.auth = {

@@ -8,7 +8,7 @@ import {
   primaryKey,
 } from "drizzle-orm/pg-core";
 
-// 1. Tenants (businesses)
+// Tenants (businesses)
 export const tenant = pgTable("tenants", {
   id: uuid("id").primaryKey().defaultRandom(),
   name: text("name").notNull(),
@@ -25,10 +25,7 @@ export const tenant = pgTable("tenants", {
     .defaultNow(),
 });
 
-// Alias for plural export consistency
-export const tenants = tenant;
-
-// 2. Users
+// Users
 export const users = pgTable("users", {
   id: uuid("id").primaryKey().defaultRandom(),
   name: text("name").notNull(),
@@ -90,7 +87,7 @@ export const tenantMemberships = pgTable(
 
 export type AuthTokenType = "email_verification" | "password_reset";
 
-// 4. Auth tokens (email verification & future password reset)
+// Auth tokens (email verification & password reset)
 export const authTokens = pgTable(
   "auth_tokens",
   {
@@ -119,7 +116,7 @@ export const authTokens = pgTable(
   ],
 );
 
-// 1. Roles
+// Roles
 export const roles = pgTable("roles", {
   id: uuid("id").primaryKey().defaultRandom(),
 
@@ -144,7 +141,7 @@ export const roles = pgTable("roles", {
     .defaultNow(),
 });
 
-// 2. Permissions
+// Permissions
 export const permissions = pgTable("permissions", {
   id: uuid("id").primaryKey().defaultRandom(),
 
@@ -163,7 +160,7 @@ export const permissions = pgTable("permissions", {
     .defaultNow(),
 });
 
-// 3. Role Permissions (Junction Table)
+// Role Permissions (junction table)
 export const rolePermissions = pgTable(
   "role_permissions",
   {

@@ -119,6 +119,13 @@ export function parseAuthApiError(error: unknown): ParsedApiError {
   };
 }
 
+function unwrapData<T>(envelope: ApiSuccessEnvelope<T>, errorMessage: string): T {
+  if (!envelope.data) {
+    throw new Error(errorMessage);
+  }
+  return envelope.data;
+}
+
 export async function registerUser(
   payload: RegisterFormValues,
 ): Promise<RegisterResponse> {
@@ -126,13 +133,11 @@ export async function registerUser(
     "/api/v1/auth/register",
     payload,
   );
-  if (!response.data.data) {
-    throw new Error("Unexpected registration response from server");
-  }
-  return {
-    message: response.data.message,
-    ...response.data.data,
-  };
+  const data = unwrapData(
+    response.data,
+    "Unexpected registration response from server",
+  );
+  return { message: response.data.message, ...data };
 }
 
 export async function loginUser(
@@ -142,23 +147,21 @@ export async function loginUser(
     "/api/v1/auth/login",
     payload,
   );
-  if (!response.data.data) {
-    throw new Error("Unexpected login response from server");
-  }
-  return {
-    message: response.data.message,
-    ...response.data.data,
-  };
+  const data = unwrapData(
+    response.data,
+    "Unexpected login response from server",
+  );
+  return { message: response.data.message, ...data };
 }
 
 export async function fetchCurrentUser(): Promise<CurrentUserResponse> {
   const response = await apiClient.get<ApiSuccessEnvelope<CurrentUserResponse>>(
     "/api/v1/auth/me",
   );
-  if (!response.data.data) {
-    throw new Error("Unexpected user profile response from server");
-  }
-  return response.data.data;
+  return unwrapData(
+    response.data,
+    "Unexpected user profile response from server",
+  );
 }
 
 export async function verifyEmailToken(token: string): Promise<MessageResponse> {
