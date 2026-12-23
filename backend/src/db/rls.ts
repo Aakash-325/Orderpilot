@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import type { PgTransaction } from "drizzle-orm/pg-core";
 import { db } from "./index.js";
 import {
+  setInviteTokenHash,
   setTenantContext,
   setUserContext,
 } from "../middleware/auth.middleware.js";
@@ -32,6 +33,20 @@ export async function withUserTx<T>(
 ): Promise<T> {
   return db.transaction(async (tx) => {
     await setUserContext(tx, userId);
+    return fn(tx);
+  });
+}
+
+/**
+ * Executes a callback inside a PostgreSQL transaction scoped to an invitation token hash.
+ * Used strictly for pre-tenant lookup when accepting an invitation.
+ */
+export async function withInviteTokenTx<T>(
+  tokenHash: string,
+  fn: (tx: PgTransaction<any, any, any>) => Promise<T>,
+): Promise<T> {
+  return db.transaction(async (tx) => {
+    await setInviteTokenHash(tx, tokenHash);
     return fn(tx);
   });
 }

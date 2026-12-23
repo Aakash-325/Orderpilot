@@ -104,3 +104,16 @@ export async function setUserContext(
     sql`SELECT set_config('app.current_user_id', ${userId}, true)`,
   );
 }
+
+/**
+ * Sets PostgreSQL transaction-local invitation token hash for pre-tenant invite lookups.
+ * Cleared automatically when the transaction commits or rolls back.
+ */
+export async function setInviteTokenHash(
+  tx: PgTransaction<any, any, any>,
+  tokenHash: string,
+) {
+  await tx.execute(
+    sql`SELECT set_config('app.invite_token_hash', ${tokenHash}, true)`,
+  );
+}

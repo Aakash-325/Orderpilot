@@ -8,7 +8,9 @@ dotenv.config({ path: path.resolve(__dirname, "../../.env") });
 
 const envSchema = z
   .object({
-    NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+    NODE_ENV: z
+      .enum(["development", "test", "production"])
+      .default("development"),
     PORT: z.coerce.number().default(5000),
     DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
     REDIS_URL: z.string().default("redis://127.0.0.1:6379"),
@@ -21,11 +23,21 @@ const envSchema = z
     FRONTEND_URL: z.string().url().default("http://localhost:5173"),
     BREVO_SMTP_USER: z.string().optional(),
     BREVO_SMTP_KEY: z.string().optional(),
-    EMAIL_FROM: z.string().min(1).default("OrderPilot <no-reply@orderpilot.local>"),
+    EMAIL_FROM: z
+      .string()
+      .min(1)
+      .default("OrderPilot <no-reply@orderpilot.local>"),
     EMAIL_VERIFICATION_TTL_HOURS: z.coerce.number().positive().default(24),
-    EMAIL_VERIFICATION_RESEND_COOLDOWN_SECONDS: z.coerce.number().nonnegative().default(60),
+    EMAIL_VERIFICATION_RESEND_COOLDOWN_SECONDS: z.coerce
+      .number()
+      .nonnegative()
+      .default(60),
     PASSWORD_RESET_TTL_MINUTES: z.coerce.number().positive().default(30),
-    PASSWORD_RESET_COOLDOWN_SECONDS: z.coerce.number().nonnegative().default(60),
+    PASSWORD_RESET_COOLDOWN_SECONDS: z.coerce
+      .number()
+      .nonnegative()
+      .default(60),
+    TENANT_INVITATION_TTL_HOURS: z.coerce.number().positive().default(72),
   })
   .refine(
     (data) =>
@@ -33,7 +45,8 @@ const envSchema = z
       (data.JWT_SECRET !== "default_dev_secret_orderpilot_min32chars" &&
         Boolean(process.env.JWT_SECRET)),
     {
-      message: "JWT_SECRET must be explicitly set and not use default dev secret in production",
+      message:
+        "JWT_SECRET must be explicitly set and not use default dev secret in production",
       path: ["JWT_SECRET"],
     },
   )
@@ -44,7 +57,8 @@ const envSchema = z
         Boolean(data.BREVO_SMTP_KEY) &&
         Boolean(process.env.EMAIL_FROM)),
     {
-      message: "BREVO_SMTP_USER, BREVO_SMTP_KEY, and EMAIL_FROM must be set in production",
+      message:
+        "BREVO_SMTP_USER, BREVO_SMTP_KEY, and EMAIL_FROM must be set in production",
       path: ["BREVO_SMTP_USER"],
     },
   );
@@ -64,7 +78,9 @@ export const config = {
   brevo_key: env.BREVO_SMTP_KEY,
   email_from: env.EMAIL_FROM,
   email_verification_ttl_hours: env.EMAIL_VERIFICATION_TTL_HOURS,
-  email_verification_resend_cooldown_seconds: env.EMAIL_VERIFICATION_RESEND_COOLDOWN_SECONDS,
+  email_verification_resend_cooldown_seconds:
+    env.EMAIL_VERIFICATION_RESEND_COOLDOWN_SECONDS,
   password_reset_ttl_minutes: env.PASSWORD_RESET_TTL_MINUTES,
   password_reset_cooldown_seconds: env.PASSWORD_RESET_COOLDOWN_SECONDS,
+  tenant_invitation_ttl_hours: env.TENANT_INVITATION_TTL_HOURS,
 };

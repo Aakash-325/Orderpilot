@@ -177,7 +177,7 @@ describe("Phase 0.8 — RBAC Seed, Auth Role Resolution & Permission Enforcement
     expect(firstRun).toEqual({
       rolesCount: 3,
       permissionsCount: 21,
-      rolePermissionsCount: 50,
+      rolePermissionsCount: 51,
     });
     expect(secondRun).toEqual(firstRun);
 
@@ -191,7 +191,7 @@ describe("Phase 0.8 — RBAC Seed, Auth Role Resolution & Permission Enforcement
 
     expect(dbRoles).toHaveLength(3);
     expect(dbPermissions).toHaveLength(21);
-    expect(dbRolePermissions).toHaveLength(50);
+    expect(dbRolePermissions).toHaveLength(51);
   });
 
   it("assigns the seeded owner role_id when registering a new business workspace", async () => {
@@ -307,7 +307,7 @@ describe("Phase 0.8 — RBAC Seed, Auth Role Resolution & Permission Enforcement
       ).status,
     ).toBe(200);
 
-    // Manager: allowed orders.create & orders.cancel, denied settings.manage & employees.manage
+    // Manager: allowed orders.create, orders.cancel & employees.manage; denied settings.manage
     expect(
       (
         await request(rbacTestApp)
@@ -335,7 +335,7 @@ describe("Phase 0.8 — RBAC Seed, Auth Role Resolution & Permission Enforcement
           .post("/rbac-test/employees")
           .set("Authorization", `Bearer ${manager.token}`)
       ).status,
-    ).toBe(403);
+    ).toBe(200);
 
     // Employee: allowed orders.create, denied orders.cancel, settings.manage & employees.manage
     expect(
