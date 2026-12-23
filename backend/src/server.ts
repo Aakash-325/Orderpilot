@@ -1,4 +1,4 @@
-import { app } from "./app.js";
+import app from "./app.js";
 import { config } from "./config/config.js";
 import { sql } from "./db/index.js";
 import { redis } from "./config/redis.js";
@@ -35,9 +35,7 @@ async function startServer() {
     async function shutdown(signal: string) {
       console.log(`${signal} received. Shutting down...`);
 
-      if ("closeIdleConnections" in server) {
-        server.closeIdleConnections();
-      }
+      server.closeIdleConnections();
 
       setTimeout(() => {
         console.error("Shutdown watchdog timeout reached, forcing exit.");

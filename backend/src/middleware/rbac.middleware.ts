@@ -1,21 +1,13 @@
 import type { NextFunction, Response } from "express";
-import { and, eq } from "drizzle-orm";
 import type { PermissionCode } from "../constants/rbac.js";
-import { db } from "../db/index.js";
-import {
-  permissions,
-  rolePermissions,
-  roles,
-  tenantMemberships,
-  users,
-} from "../db/schema.js";
-import type { AuthenticatedRequest } from "./auth.middleware.js";
 import { sendError } from "../utils/response.js";
+import type { AuthenticatedRequest } from "./auth.middleware.js";
+import { resolveTenantContext } from "./tenant.middleware.js";
 
 /**
  * Enforces database-backed RBAC for tenant routes.
- * Must run after `authenticateToken`.
- * Verifies active user, active tenant membership, and assigned role permission.
+ * Uses `req.tenantContext` when `resolveTenantContext` ran earlier in the chain;
+ * otherwise resolves it first so standalone usage stays safe.
  */
 export function requirePermission(permissionCode: PermissionCode) {
   return async (
@@ -23,69 +15,25 @@ export function requirePermission(permissionCode: PermissionCode) {
     res: Response,
     next: NextFunction,
   ) => {
-    try {
-      if (!req.auth?.userId || !req.auth.tenantId) {
-        return sendError(res, 401, "Authentication token required");
+    const checkPermission = (err?: unknown) => {
+      if (err) {
+        return next(err);
       }
-
-      const [membership] = await db
-        .select({
-          userStatus: users.status,
-          accountType: users.accountType,
-          tenantId: tenantMemberships.tenantId,
-          membershipStatus: tenantMemberships.status,
-          roleId: roles.id,
-          roleCode: roles.code,
-        })
-        .from(tenantMemberships)
-        .innerJoin(users, eq(tenantMemberships.userId, users.id))
-        .innerJoin(roles, eq(tenantMemberships.roleId, roles.id))
-        .where(
-          and(
-            eq(tenantMemberships.userId, req.auth.userId),
-            eq(tenantMemberships.tenantId, req.auth.tenantId),
-          ),
-        )
-        .limit(1);
 
       if (
-        !membership ||
-        membership.accountType !== "business_user" ||
-        membership.userStatus !== "active" ||
-        membership.membershipStatus !== "active"
+        !req.tenantContext ||
+        !req.tenantContext.permissions.has(permissionCode)
       ) {
-        return sendError(res, 403, "Forbidden: no active business membership");
-      }
-
-      const [allowed] = await db
-        .select({ permissionId: rolePermissions.permissionId })
-        .from(rolePermissions)
-        .innerJoin(
-          permissions,
-          eq(rolePermissions.permissionId, permissions.id),
-        )
-        .where(
-          and(
-            eq(rolePermissions.roleId, membership.roleId),
-            eq(permissions.code, permissionCode),
-          ),
-        )
-        .limit(1);
-
-      if (!allowed) {
         return sendError(res, 403, "Forbidden: insufficient permissions");
       }
 
-      req.auth = {
-        ...req.auth,
-        tenantId: membership.tenantId,
-        role: membership.roleCode,
-      };
-      req.tenantId = membership.tenantId;
-
       return next();
-    } catch (error) {
-      return next(error);
+    };
+
+    if (!req.tenantContext) {
+      return resolveTenantContext(req, res, checkPermission);
     }
+
+    return checkPermission();
   };
 }

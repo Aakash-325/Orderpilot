@@ -60,23 +60,27 @@ backend/src/
 │   └── rbac.ts            # System roles & MVP permission codes
 ├── db/
 │   ├── index.ts           # postgres-js pool (max 10) + Drizzle instance
-│   ├── schema.ts          # tenants, users, tenantMemberships, roles, permissions, rolePermissions, authTokens
+│   ├── rls.ts             # withTenantTx, withUserTx, assumeAppRole (SET LOCAL ROLE orderpilot_app)
+│   ├── schema.ts          # tenants (+status), users, tenantMemberships, roles, permissions, rolePermissions, authTokens
 │   └── seed/rbac.seed.ts  # Idempotent RBAC seed
 ├── middleware/
-│   ├── auth.middleware.ts # authenticateToken, setTenantContext
-│   ├── rbac.middleware.ts # requirePermission(permissionCode)
-│   ├── validate.middleware.ts # validateBody(zodSchema)
-│   ├── error.middleware.ts    # notFoundHandler, errorHandler
-│   └── rateLimit.middleware.ts # Redis INCR/pExpire + in-memory fallback
+│   ├── auth.middleware.ts           # authenticateToken, setTenantContext, setUserContext, TenantContext
+│   ├── tenant.middleware.ts         # resolveTenantContext (active user/membership/tenant + permissions)
+│   ├── rbac.middleware.ts           # requirePermission(permissionCode) reusing req.tenantContext
+│   ├── request-logger.middleware.ts # PII-safe HTTP request logger
+│   ├── health.controller.ts         # GET /api/v1/health (SELECT 1)
+│   ├── validate.middleware.ts       # validateBody(zodSchema)
+│   ├── error.middleware.ts          # notFoundHandler, errorHandler
+│   └── rateLimit.middleware.ts      # Redis INCR/pExpire + in-memory fallback
 ├── modules/
 │   └── auth/              # auth.{routes,controller,service,validation}.ts
 ├── services/
 │   └── email.service.ts   # sendEmail, sendVerificationEmail, resetPasswordEmail
 ├── utils/
 │   ├── errors.ts          # AppError class
-│   ├── response.ts        # sendSuccess / sendError (/api/v1 envelope + legacy flat compatibility)
+│   ├── response.ts        # sendSuccess / sendError (/api/v1 envelope)
 │   └── token.ts           # generateOpaqueToken, hashToken (SHA-256)
-├── app.ts                 # Express app factory (helmet, trust proxy, CORS, logger, /api/v1/* + legacy aliases)
+├── app.ts                 # Express app (helmet, trust proxy, CORS, logger, /api/v1/*; default + named export)
 └── server.ts              # Process boot: PostgreSQL & Redis connect, app.listen(), graceful shutdown
 ```
 
@@ -186,9 +190,9 @@ OrderPilot uses **defense-in-depth** across three layers:
    - Foreign keys between tenant-owned tables use composite constraints `(tenant_id, target_id)` where appropriate so a record in Tenant A can never reference a parent record in Tenant B.
 
 3. **Row-Level Security (PostgreSQL Layer)**
-   - The application connects as a **non-superuser** PostgreSQL role without `BYPASSRLS`.
-   - Every transaction calls `setTenantContext(tx, tenantId)` (`set_config('app.current_tenant_id', tenantId, true)`), which is transaction-local (`is_local = true`) so it cannot leak across pooled connections.
-   - RLS policies enforce `tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid`.
+   - The application connects as a **non-superuser** PostgreSQL role (`orderpilot_app`) without `BYPASSRLS` (created as `NOLOGIN` in migration `0004`; grant `LOGIN` + secret password per environment for runtime `DATABASE_URL`).
+   - Tenant-scoped mutations/reads call `withTenantTx(tenantId, fn)` (`setTenantContext` -> `set_config('app.current_tenant_id', tenantId, true)`), while pre-tenant auth/context lookups use `withUserTx(userId, fn)` (`setUserContext` -> `set_config('app.current_user_id', userId, true)`). Both are transaction-local (`is_local = true`) so context cannot leak across pooled connections.
+   - `tenant_memberships` enables `FORCE ROW LEVEL SECURITY` with `SELECT` allowing tenant or user context and `INSERT`/`UPDATE`/`DELETE` strictly requiring `app.current_tenant_id`. Domain tables follow `tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid`.
 
 4. **Platform Admin Separation**
    - `platform_admin` accounts cannot be created via `/register`.

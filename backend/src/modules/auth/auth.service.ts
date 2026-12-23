@@ -5,6 +5,7 @@ import jwt from "jsonwebtoken";
 import { config } from "../../config/config.js";
 import { ROLE_CODES } from "../../constants/rbac.js";
 import { db } from "../../db/index.js";
+import { withUserTx } from "../../db/rls.js";
 import {
   authTokens,
   roles,
@@ -13,6 +14,7 @@ import {
   users,
   type AuthTokenType,
 } from "../../db/schema.js";
+import { setTenantContext } from "../../middleware/auth.middleware.js";
 import {
   resetPasswordEmail,
   sendVerificationEmail,
@@ -151,22 +153,25 @@ async function findActiveMembership(userId: string, tenantId?: string) {
         eq(tenantMemberships.status, "active"),
       );
 
-  const [membership] = await db
-    .select({
-      membershipId: tenantMemberships.id,
-      role: roles.code,
-      status: tenantMemberships.status,
-      tenantId: tenant.id,
-      tenantName: tenant.name,
-      tenantSlug: tenant.slug,
-    })
-    .from(tenantMemberships)
-    .innerJoin(tenant, eq(tenantMemberships.tenantId, tenant.id))
-    .innerJoin(roles, eq(tenantMemberships.roleId, roles.id))
-    .where(condition)
-    .limit(1);
+  return withUserTx(userId, async (tx) => {
+    const [membership] = await tx
+      .select({
+        membershipId: tenantMemberships.id,
+        role: roles.code,
+        status: tenantMemberships.status,
+        tenantId: tenant.id,
+        tenantName: tenant.name,
+        tenantSlug: tenant.slug,
+        tenantStatus: tenant.status,
+      })
+      .from(tenantMemberships)
+      .innerJoin(tenant, eq(tenantMemberships.tenantId, tenant.id))
+      .innerJoin(roles, eq(tenantMemberships.roleId, roles.id))
+      .where(condition)
+      .limit(1);
 
-  return membership;
+    return membership;
+  });
 }
 
 export async function registerBusiness(input: RegisterInput) {
@@ -239,6 +244,9 @@ export async function registerBusiness(input: RegisterInput) {
       if (!ownerRole) {
         throw new Error("System role 'owner' is not seeded");
       }
+
+      // Set transaction-local tenant context so RLS allows inserting the owner membership
+      await setTenantContext(tx, newTenant.id);
 
       const [membership] = await tx
         .insert(tenantMemberships)
@@ -345,6 +353,12 @@ export async function loginUser(input: LoginInput) {
   if (!activeMembership || activeMembership.status !== "active") {
     throw new AppError(403, "No active business workspace found for this user");
   }
+  if (activeMembership.tenantStatus !== "active") {
+    throw new AppError(
+      403,
+      "Business workspace has been suspended. Please contact support.",
+    );
+  }
 
   const token = createAccessToken({
     userId: user.id,
@@ -405,6 +419,12 @@ export async function getCurrentUser(userId: string, tenantId?: string) {
   }
 
   const activeMembership = await findActiveMembership(user.id, tenantId);
+  if (activeMembership && activeMembership.tenantStatus !== "active") {
+    throw new AppError(
+      403,
+      "Business workspace has been suspended. Please contact support.",
+    );
+  }
 
   return {
     user,

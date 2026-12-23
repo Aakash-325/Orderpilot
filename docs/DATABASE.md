@@ -8,7 +8,7 @@
 
 ## 1. Currently Implemented Schema (Verified)
 
-The following 4 tables are implemented in [schema.ts](../backend/src/db/schema.ts) and applied across migrations `0000`, `0001`, and `0002`.
+The following 7 tables are implemented in [schema.ts](../backend/src/db/schema.ts) and applied across migrations `0000`–`0004` (`0004` applied on `orderpilot_test`; pending manual `db:migrate` on local dev `orderpilot`).
 
 ### 1.1 `tenants`
 Stores subscribing business workspaces.
@@ -18,6 +18,7 @@ Stores subscribing business workspaces.
 | `id` | `uuid` | `PRIMARY KEY DEFAULT gen_random_uuid()` | |
 | `name` | `text` | `NOT NULL` | Business display name |
 | `slug` | `text` | `NOT NULL UNIQUE` | URL-safe unique workspace slug |
+| `status` | `text` | `NOT NULL DEFAULT 'active'` | `'active' \| 'suspended'` (added in `0004`) |
 | `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 | `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` | Added in `0002` |
 
@@ -67,6 +68,8 @@ Consolidated single-use opaque token store for email verification and password r
 1. `0000_familiar_madame_hydra.sql` — Creates `tenants`.
 2. `0001_neat_old_lace.sql` — Creates `users`, `tenant_memberships`, FKs, and `tenant_memberships_user_id_unique`.
 3. `0002_outstanding_quasimodo.sql` — Creates `auth_tokens`, updates `users.status` default to `'active'`, adds `tenants.updated_at`, adds `tenant_memberships_tenant_id_idx`.
+4. `0003_odd_robbie_robertson.sql` — Creates `roles`, `permissions`, `role_permissions`; migrates `tenant_memberships.role` -> `role_id` FK (`ON DELETE RESTRICT`).
+5. `0004_windy_ghost_rider.sql` — Adds `tenants.status` (`DEFAULT 'active'`), creates restricted `orderpilot_app` role (`NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`) with table grants & default privileges, and enables `FORCE ROW LEVEL SECURITY` with 4 policies on `tenant_memberships`.
 
 ---
 
@@ -187,8 +190,14 @@ erDiagram
 
 ## 5. Row-Level Security (RLS) Design
 
-- `setTenantContext(tx, tenantId)` exists in [auth.middleware.ts](../backend/src/middleware/auth.middleware.ts#L100-L107) executing `SELECT set_config('app.current_tenant_id', ${tenantId}, true)`.
-- **Phase 2.2 Rollout:** Enable `ROW LEVEL SECURITY` + `FORCE ROW LEVEL SECURITY` on every tenant-owned table and run the Express runtime under a non-superuser role (`orderpilot_app`) without `BYPASSRLS`:
+- `setTenantContext(tx, tenantId)` and `setUserContext(tx, userId)` live in [auth.middleware.ts](../backend/src/middleware/auth.middleware.ts#L82-L106) and run transaction-local `set_config(..., true)` so context cannot leak across pooled connections.
+- [rls.ts](../backend/src/db/rls.ts) provides `withTenantTx(tenantId, fn)`, `withUserTx(userId, fn)`, and `assumeAppRole(tx)` (`SET LOCAL ROLE orderpilot_app`).
+- **Active in `0004_windy_ghost_rider.sql`:**
+  - Creates restricted role `orderpilot_app` (`NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`) with `USAGE` on `public` and `SELECT, INSERT, UPDATE, DELETE` grants + default privileges.
+  - Enables `ENABLE ROW LEVEL SECURITY` + `FORCE ROW LEVEL SECURITY` on `tenant_memberships`:
+    - `SELECT`: allows matching `app.current_tenant_id` **or** `app.current_user_id` (required for pre-tenant membership lookup during login, `/me`, and `resolveTenantContext`).
+    - `INSERT` / `UPDATE` / `DELETE`: strictly require `tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid`.
+- **Pattern for All Upcoming Domain Tables (Phases 2.4–7):**
 
 ```sql
 ALTER TABLE <table_name> ENABLE ROW LEVEL SECURITY;

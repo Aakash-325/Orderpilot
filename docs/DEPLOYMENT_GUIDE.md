@@ -80,7 +80,7 @@ npm run dev            # Starts Vite dev server on http://localhost:5173
 | --- | --- | --- |
 | Backend Typecheck | `cd backend && npm run typecheck` | Passing (`tsc --noEmit`) |
 | Backend Build | `cd backend && npm run build` | Passing (`dist/server.js`) |
-| Backend Tests | `cd backend && npm test` | Passing (`vitest run`: 6/6 in `tests/rbac.test.ts`; auth/domain integration suites in Phase 1.1+) |
+| Backend Tests | `cd backend && npm test` | Passing (`vitest run`: 17/17 — `auth.test.ts` 6/6, `rbac.test.ts` 6/6, `tenant-isolation.test.ts` 5/5) |
 | Frontend Lint | `cd frontend && npm run lint` | Passing (`eslint .`) |
 | Frontend Build | `cd frontend && npm run build` | Passing (`tsc -b && vite build`) |
 
@@ -92,8 +92,11 @@ npm run dev            # Starts Vite dev server on http://localhost:5173
 1. **Frontend Static App**: Output of `npm run build` (`frontend/dist/`) served via CDN / Nginx / Vercel / Cloudflare Pages with SPA fallback (`try_files $uri /index.html;`) and HTTPS termination.
 2. **Backend API Service**: Output of `cd backend && npm run build` run via `node dist/server.js` behind a reverse proxy (Nginx / ALB / Cloudflare) with HTTPS and `app.set("trust proxy", 1)`.
 3. **Managed PostgreSQL**: SSL enforced, connection pooling (`PgBouncer` or managed pooler; Drizzle `postgres-js` pool `max: 10`), daily automated snapshots + PITR.
-   - **Migration Role**: Used exclusively during CI/CD release step (`npm run db:migrate`).
-   - **Runtime App Role (`orderpilot_app`)**: Non-superuser without `BYPASSRLS`, granted `SELECT, INSERT, UPDATE, DELETE` on application tables so PostgreSQL RLS policies cannot be bypassed.
+   - **Migration Role**: Used exclusively during CI/CD release step (`npm run db:migrate`). Note: on managed PostgreSQL platforms where the migrator lacks `CREATEROLE` permission, pre-provision `orderpilot_app` (`NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`) before running `0004_windy_ghost_rider.sql`.
+   - **Runtime App Role (`orderpilot_app`)**: Migration `0004` creates `orderpilot_app` without `LOGIN` or hardcoded credentials. Enable login with a secret from your secrets manager and point the runtime `DATABASE_URL` to it so PostgreSQL RLS policies cannot be bypassed:
+     ```sql
+     ALTER ROLE orderpilot_app WITH LOGIN PASSWORD '<strong-secret-from-vault>';
+     ```
 4. **Managed Redis**: Persistence/TLS enabled; shared across API instances for distributed rate limiting and background webhook/email queues.
 
 ### 5.2 Graceful Shutdown & Health Checks

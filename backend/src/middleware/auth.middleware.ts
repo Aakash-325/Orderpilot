@@ -3,6 +3,7 @@ import jwt from "jsonwebtoken";
 import { sql } from "drizzle-orm";
 import type { PgTransaction } from "drizzle-orm/pg-core";
 import { config } from "../config/config.js";
+import type { PermissionCode, RoleCode } from "../constants/rbac.js";
 import { sendError } from "../utils/response.js";
 
 export interface AuthContext {
@@ -12,9 +13,19 @@ export interface AuthContext {
   role: string;
 }
 
+export interface TenantContext {
+  userId: string;
+  tenantId: string;
+  membershipId: string;
+  roleId: string;
+  roleCode: RoleCode;
+  permissions: ReadonlySet<PermissionCode>;
+}
+
 export interface AuthenticatedRequest extends Request {
   auth?: AuthContext;
   tenantId?: string;
+  tenantContext?: TenantContext;
 }
 
 export interface TokenPayload extends jwt.JwtPayload {
@@ -35,7 +46,9 @@ export function authenticateToken(
   next: NextFunction,
 ) {
   const authHeader = req.headers.authorization;
-  const token = authHeader?.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+  const token = authHeader?.startsWith("Bearer ")
+    ? authHeader.slice(7).trim()
+    : "";
 
   if (!token) {
     return sendError(res, 401, "Authentication token required");
@@ -67,8 +80,8 @@ export function authenticateToken(
 }
 
 /**
- * Helper to set PostgreSQL transaction-level tenant context for Row-Level Security (RLS).
- * When executing queries inside a transaction, call this to set `app.current_tenant_id`.
+ * Sets PostgreSQL transaction-local tenant context for Row-Level Security (RLS).
+ * Cleared automatically when the transaction commits or rolls back.
  */
 export async function setTenantContext(
   tx: PgTransaction<any, any, any>,
@@ -76,5 +89,18 @@ export async function setTenantContext(
 ) {
   await tx.execute(
     sql`SELECT set_config('app.current_tenant_id', ${tenantId}, true)`,
+  );
+}
+
+/**
+ * Sets PostgreSQL transaction-local user context for pre-tenant membership lookups.
+ * Cleared automatically when the transaction commits or rolls back.
+ */
+export async function setUserContext(
+  tx: PgTransaction<any, any, any>,
+  userId: string,
+) {
+  await tx.execute(
+    sql`SELECT set_config('app.current_user_id', ${userId}, true)`,
   );
 }
