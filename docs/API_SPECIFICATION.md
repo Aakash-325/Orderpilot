@@ -170,16 +170,18 @@ All planned endpoints follow the standard v1 envelope:
 | `POST` | `/api/v1/auth/refresh` | Public (Refresh token) | Rotate refresh token & issue new access JWT *(Deferred per Plan Update §3)* |
 | `POST` | `/api/v1/auth/logout` | Authenticated | Revoke current refresh token / session *(Deferred per Plan Update §3)* |
 
-### 2.2 Tenant & Team Management (Phase 2 — Protected by `requirePermission`)
+### 2.2 Tenant & Team Management *(Implemented in Phase `2.4` — Protected by `resolveTenantContext` + `requirePermission`)*
 | Method | Endpoint | Required Permission | Purpose |
 | --- | --- | --- | --- |
-| `GET` | `/api/v1/tenant` | Authenticated member | Get active tenant profile & settings |
-| `PATCH` | `/api/v1/tenant` | `settings.manage` | Update business name, currency, timezone, settings |
-| `GET` | `/api/v1/tenant/members` | `employees.view` | List tenant memberships & assigned `role` |
-| `POST` | `/api/v1/tenant/invitations` | `employees.manage` | Send email invitation (`roleCode` -> `role_id`, `email`) |
-| `POST` | `/api/v1/tenant/invitations/accept` | Authenticated / Token | Accept invitation into target tenant with invited `role_id` |
-| `PATCH` | `/api/v1/tenant/members/:id` | `employees.manage` | Change member `role_id` or suspend/activate |
-| `DELETE` | `/api/v1/tenant/members/:id` | `employees.manage` | Remove member (cannot remove last active `owner`) |
+| `GET` | `/api/v1/tenant` | Active member | Get active tenant profile & settings (`id`, `name`, `slug`, `status`, `currency`, `timezone`, `settings`) |
+| `PATCH` | `/api/v1/tenant` | `settings.manage` | Update business name, currency (ISO 3-letter), timezone (IANA), settings |
+| `GET` | `/api/v1/tenant/members` | `employees.view` | List tenant memberships & assigned role |
+| `PATCH` | `/api/v1/tenant/members/:memberId` | `employees.manage` | Change member role or suspend/activate (guards: manager cannot assign/modify `owner`, no self-suspend, last active `owner` protected) |
+| `DELETE` | `/api/v1/tenant/members/:memberId` | `employees.manage` | Remove member membership (guards: manager cannot remove `owner`, no self-remove, last active `owner` protected; preserves `users` row) |
+| `GET` | `/api/v1/tenant/invitations` | `employees.view` | List tenant invitations (never exposes `tokenHash`) |
+| `POST` | `/api/v1/tenant/invitations` | `employees.manage` | Send email invitation (`role` -> `role_id`, `email`; manager cannot invite `owner`; enforces one-user-one-business) |
+| `DELETE` | `/api/v1/tenant/invitations/:invitationId` | `employees.manage` | Revoke a pending invitation |
+| `POST` | `/api/v1/tenant/invitations/accept` | Public (rate-limited token) | Atomically accept invitation, create active verified user & membership with invited `role_id` |
 
 ### 2.3 Customers, Products & Inventory (Phase 3)
 | Method | Endpoint | Purpose |

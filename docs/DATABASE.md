@@ -8,7 +8,7 @@
 
 ## 1. Currently Implemented Schema (Verified)
 
-The following 7 tables are implemented in [schema.ts](../backend/src/db/schema.ts) and applied across migrations `0000`–`0004` (`0004` applied on `orderpilot_test`; pending manual `db:migrate` on local dev `orderpilot`).
+The following 8 tables are implemented in [schema.ts](../backend/src/db/schema.ts) and applied across migrations `0000`–`0005`.
 
 ### 1.1 `tenants`
 Stores subscribing business workspaces.
@@ -19,6 +19,9 @@ Stores subscribing business workspaces.
 | `name` | `text` | `NOT NULL` | Business display name |
 | `slug` | `text` | `NOT NULL UNIQUE` | URL-safe unique workspace slug |
 | `status` | `text` | `NOT NULL DEFAULT 'active'` | `'active' \| 'suspended'` (added in `0004`) |
+| `currency` | `text` | `NOT NULL DEFAULT 'INR'` | 3-letter ISO currency code (added in `0005`) |
+| `timezone` | `text` | `NOT NULL DEFAULT 'Asia/Kolkata'` | IANA timezone (added in `0005`) |
+| `settings` | `jsonb` | `NOT NULL DEFAULT '{}'` | Workspace preferences (added in `0005`) |
 | `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | |
 | `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` | Added in `0002` |
 
@@ -70,6 +73,7 @@ Consolidated single-use opaque token store for email verification and password r
 3. `0002_outstanding_quasimodo.sql` — Creates `auth_tokens`, updates `users.status` default to `'active'`, adds `tenants.updated_at`, adds `tenant_memberships_tenant_id_idx`.
 4. `0003_odd_robbie_robertson.sql` — Creates `roles`, `permissions`, `role_permissions`; migrates `tenant_memberships.role` -> `role_id` FK (`ON DELETE RESTRICT`).
 5. `0004_windy_ghost_rider.sql` — Adds `tenants.status` (`DEFAULT 'active'`), creates restricted `orderpilot_app` role (`NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`) with table grants & default privileges, and enables `FORCE ROW LEVEL SECURITY` with 4 policies on `tenant_memberships`.
+6. `0005_parallel_mentallo.sql` — Adds `tenants.currency` (`INR`), `tenants.timezone` (`Asia/Kolkata`), `tenants.settings` (`{}`), creates `tenant_invitations` (`role_id` FK -> `roles.id`, partial unique index on pending `(tenant_id, email)`), and enables `FORCE ROW LEVEL SECURITY` with 4 policies (`SELECT` allows `app.current_tenant_id` or `app.invite_token_hash`; `INSERT`/`UPDATE`/`DELETE` require `app.current_tenant_id`).
 
 ---
 

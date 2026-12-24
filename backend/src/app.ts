@@ -6,9 +6,8 @@ import {
   errorHandler,
   notFoundHandler,
 } from "./middleware/error.middleware.js";
-import authRouter from "./modules/auth/auth.routes.js";
 import requestLogger from "./middleware/request-logger.middleware.js";
-import { healthCheck } from "./middleware/health.controller.js";
+import routes from "./routes/index.js";
 
 const app = express();
 
@@ -27,8 +26,7 @@ app.get("/", (_req, res) => {
   res.send("Welcome to the OrderPilot API!");
 });
 
-app.get("/api/v1/health", healthCheck);
-app.use("/api/v1/auth", authRouter);
+app.use("/api/v1", routes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);
