@@ -158,3 +158,31 @@ export async function resetPasswordEmail(params: {
       "If you did not request a password reset, you can safely ignore this email.",
   });
 }
+
+/**
+ * Sends a workspace team invitation email containing a one-time acceptance link.
+ */
+export async function sendInvitationEmail(params: {
+  to: string;
+  businessName: string;
+  inviterName: string;
+  roleName: string;
+  rawToken: string;
+}): Promise<void> {
+  const inviteUrl = `${config.frontend_url}/accept-invite?token=${encodeURIComponent(params.rawToken)}`;
+  const ttlHours = config.tenant_invitation_ttl_hours;
+
+  await sendActionEmail({
+    to: params.to,
+    name: params.to.split("@")[0] || "there",
+    actionUrl: inviteUrl,
+    subject: `You're invited to join ${params.businessName} on OrderPilot`,
+    heading: `Join ${params.businessName} on OrderPilot`,
+    textIntro: `${params.inviterName} has invited you to join ${params.businessName} as ${params.roleName}. Accept your invitation by visiting the link below:`,
+    htmlIntro: `${params.inviterName} has invited you to join ${params.businessName} as ${params.roleName}. Click the button below to set up your account and get started:`,
+    buttonLabel: "Accept Invitation",
+    expiryText: `This invitation expires in ${ttlHours} hour${ttlHours === 1 ? "" : "s"}.`,
+    ignoreNote:
+      "If you were not expecting this invitation, you can safely ignore this email.",
+  });
+}

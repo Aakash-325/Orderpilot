@@ -3,11 +3,13 @@ import type { PgTransaction } from "drizzle-orm/pg-core";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import { config } from "../../config/config.js";
-import { ROLE_CODES } from "../../constants/rbac.js";
+import { ROLE_CODES, type PermissionCode } from "../../constants/rbac.js";
 import { db } from "../../db/index.js";
 import { withUserTx } from "../../db/rls.js";
 import {
   authTokens,
+  permissions,
+  rolePermissions,
   roles,
   tenant,
   tenantMemberships,
@@ -141,6 +143,19 @@ async function issueAuthToken(
   return rawToken;
 }
 
+async function getRolePermissions(
+  tx: PgTransaction<any, any, any>,
+  roleId: string,
+): Promise<PermissionCode[]> {
+  const rows = await tx
+    .select({ code: permissions.code })
+    .from(rolePermissions)
+    .innerJoin(permissions, eq(rolePermissions.permissionId, permissions.id))
+    .where(eq(rolePermissions.roleId, roleId));
+
+  return rows.map((row) => row.code as PermissionCode);
+}
+
 async function findActiveMembership(userId: string, tenantId?: string) {
   const condition = tenantId
     ? and(
@@ -157,12 +172,15 @@ async function findActiveMembership(userId: string, tenantId?: string) {
     const [membership] = await tx
       .select({
         membershipId: tenantMemberships.id,
+        roleId: roles.id,
         role: roles.code,
         status: tenantMemberships.status,
         tenantId: tenant.id,
         tenantName: tenant.name,
         tenantSlug: tenant.slug,
         tenantStatus: tenant.status,
+        tenantCurrency: tenant.currency,
+        tenantTimezone: tenant.timezone,
       })
       .from(tenantMemberships)
       .innerJoin(tenant, eq(tenantMemberships.tenantId, tenant.id))
@@ -170,7 +188,15 @@ async function findActiveMembership(userId: string, tenantId?: string) {
       .where(condition)
       .limit(1);
 
-    return membership;
+    if (!membership) {
+      return undefined;
+    }
+
+    const permissionCodes = await getRolePermissions(tx, membership.roleId);
+    return {
+      ...membership,
+      permissions: permissionCodes,
+    };
   });
 }
 
@@ -381,12 +407,15 @@ export async function loginUser(input: LoginInput) {
       id: activeMembership.tenantId,
       name: activeMembership.tenantName,
       slug: activeMembership.tenantSlug,
+      currency: activeMembership.tenantCurrency,
+      timezone: activeMembership.tenantTimezone,
     },
     membership: {
       id: activeMembership.membershipId,
       role: activeMembership.role,
       status: activeMembership.status,
     },
+    permissions: activeMembership.permissions,
   };
 }
 
@@ -433,6 +462,8 @@ export async function getCurrentUser(userId: string, tenantId?: string) {
           id: activeMembership.tenantId,
           name: activeMembership.tenantName,
           slug: activeMembership.tenantSlug,
+          currency: activeMembership.tenantCurrency,
+          timezone: activeMembership.tenantTimezone,
         }
       : null,
     membership: activeMembership
@@ -442,6 +473,7 @@ export async function getCurrentUser(userId: string, tenantId?: string) {
           status: activeMembership.status,
         }
       : null,
+    permissions: activeMembership ? activeMembership.permissions : [],
   };
 }
 
